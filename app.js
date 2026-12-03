@@ -1,0 +1,464 @@
+/* Public Ground: a free public-land map.
+   Data: USGS PAD-US, BLM, USGS National Map (topo, imagery, NHD hydrography), ODWC (WMAs, OLAP), Census TIGERweb. */
+(function () {
+  "use strict";
+  const R = window.OK_RULES;
+  const $ = (s) => document.querySelector(s);
+  const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const store = {
+    get(k, d) { try { const v = localStorage.getItem("pg." + k); return v ? JSON.parse(v) : d; } catch { return d; } },
+    set(k, v) { try { localStorage.setItem("pg." + k, JSON.stringify(v)); } catch {} },
+  };
+
+  const SRC = {
+    topo: "https://basemap.nationalmap.gov/arcgis/rest/services/USGSTopo/MapServer/tile/{z}/{y}/{x}",
+    usgsImg: "https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/tile/{z}/{y}/{x}",
+    esriImg: "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+    osm: "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+    padusTiles: "https://services.arcgis.com/v01gqwM5QqNysAAi/ArcGIS/rest/services/PADUS3_0Manager_Type/MapServer/tile/{z}/{y}/{x}",
+    padusQuery: "https://services.arcgis.com/v01gqwM5QqNysAAi/ArcGIS/rest/services/Manager_Type_PADUS/FeatureServer/0/query",
+    blmSma: "https://gis.blm.gov/arcgis/rest/services/lands/BLM_Natl_SMA_Cached_without_PriUnk/MapServer/tile/{z}/{y}/{x}",
+    hydroTiles: "https://basemap.nationalmap.gov/arcgis/rest/services/USGSHydroCached/MapServer/tile/{z}/{y}/{x}",
+    nhd: "https://hydro.nationalmap.gov/arcgis/rest/services/nhd/MapServer",
+    plss: "https://gis.blm.gov/arcgis/rest/services/Cadastral/BLM_Natl_PLSS_CadNSDI/MapServer",
+    wma: "https://services1.arcgis.com/jRf8jjFwxedITdFe/arcgis/rest/services/Public_WMA_Boundaries/FeatureServer/1",
+    olap: "https://services1.arcgis.com/jRf8jjFwxedITdFe/arcgis/rest/services/OLAP_UpdatedLayers_062626_PublicView/FeatureServer/7",
+    county: "https://tigerweb.geo.census.gov/arcgis/rest/services/TIGERweb/State_County/MapServer/1/query",
+  };
+
+  // PAD-US legend swatches (from the service's own legend).
+  const PAD_LEGEND = [
+    ["Federal", "iVBORw0KGgoAAAANSUhEUgAAABQAAAAUCAYAAACNiR0NAAAACXBIWXMAAA7EAAAOxAGVKw4bAAAAOUlEQVQ4je3MMREAMAgDQLiLI0ShqaKiqZ2Zk628gEedumHCZiLMsKEMejFtqIPhGDbU4cOQzXSOD12mBlOYeyZ4AAAAAElFTkSuQmCC"],
+    ["State", "iVBORw0KGgoAAAANSUhEUgAAABQAAAAUCAYAAACNiR0NAAAACXBIWXMAAA7EAAAOxAGVKw4bAAAAO0lEQVQ4jWOZt1X8PwOVQJL3S0YWBioDllEDKQYslBuBCkYNpBywUMEMFDBqIOWAZQQamOT9kpGaJgIAW94F6HykuswAAAAASUVORK5CYII="],
+    ["Tribal", "iVBORw0KGgoAAAANSUhEUgAAABQAAAAUCAYAAACNiR0NAAAACXBIWXMAAA7EAAAOxAGVKw4bAAAAOklEQVQ4jWO5cnLrfwYqAR1zb0YWBioDllEDKQYslBuBCkYNpBywUMEMFDBqIOWAZQQaqGPuzUhNEwFZjgUAg5yYAQAAAABJRU5ErkJggg=="],
+    ["Local government", "iVBORw0KGgoAAAANSUhEUgAAABQAAAAUCAYAAACNiR0NAAAACXBIWXMAAA7EAAAOxAGVKw4bAAAAO0lEQVQ4jWPRD53+n4FK4OLqTEYWBioDllEDKQYslBuBCkYNpBywUMEMFDBqIOWAZQQaeHF1JiM1TQQAXboGN1LBK1QAAAAASUVORK5CYII="],
+    ["Special district", "iVBORw0KGgoAAAANSUhEUgAAABQAAAAUCAYAAACNiR0NAAAACXBIWXMAAA7EAAAOxAGVKw4bAAAAOklEQVQ4jWPpLy7/z0AlUNjbycjCQGXAMmogxYCFciNQwaiBlAMWKpiBAkYNpBywjEADC3s7GalpIgBcIAXZZ7YQ7gAAAABJRU5ErkJggg=="],
+    ["Non-profit", "iVBORw0KGgoAAAANSUhEUgAAABQAAAAUCAYAAACNiR0NAAAACXBIWXMAAA7EAAAOxAGVKw4bAAAAO0lEQVQ4jWN5linyn4FKQGr6G0YWBioDllEDKQYslBuBCkYNpBywUMEMFDBqIOWAZQQaKDX9DSM1TQQAW6gF72uEnvAAAAAASUVORK5CYII="],
+    ["Private (protected)", "iVBORw0KGgoAAAANSUhEUgAAABQAAAAUCAYAAACNiR0NAAAACXBIWXMAAA7EAAAOxAGVKw4bAAAAO0lEQVQ4jWNpseH5z0AlUHPkCyMLA5UBy6iBFAMWyo1ABaMGUg5YqGAGChg1kHLAMgINrDnyhZGaJgIAXccGhiYK3bsAAAAASUVORK5CYII="],
+    ["Joint", "iVBORw0KGgoAAAANSUhEUgAAABQAAAAUCAYAAACNiR0NAAAACXBIWXMAAA7EAAAOxAGVKw4bAAAAOklEQVQ4jWN5vGH9fwYqAdmAQEYWBioDllEDKQYslBuBCkYNpBywUMEMFDBqIOWAZQQaKBsQyEhNEwFZqQUQERQFpAAAAABJRU5ErkJggg=="],
+  ];
+  const OLAP_COLORS = {
+    "Walk-In Hunting Archery & Shotgun": "#e65100",
+    "Limited Access": "#6a1b9a",
+    "Walk-In Fishing Annual": "#0277bd",
+    "Walk-In Fishing Seasonal": "#26a69a",
+    "Stream Access": "#1565c0",
+  };
+
+  // ---------- Map ----------
+  const start = store.get("view", { c: [35.5, -97.5], z: 7 });
+  const map = L.map("map", { zoomControl: false, center: start.c, zoom: start.z, maxZoom: 18, worldCopyJump: true });
+  L.control.zoom({ position: "bottomright" }).addTo(map);
+  L.control.scale({ imperial: true, metric: false, position: "bottomleft" }).addTo(map);
+  map.on("moveend", () => store.set("view", { c: [map.getCenter().lat, map.getCenter().lng], z: map.getZoom() }));
+
+  const usgsAttr = '<a href="https://www.usgs.gov/programs/national-geospatial-program/national-map" target="_blank">USGS The National Map</a>';
+  const basemaps = {
+    topo: { name: "Topo (USGS)", desc: "Contours, trails, roads", layer: L.tileLayer(SRC.topo, { maxNativeZoom: 16, maxZoom: 18, attribution: usgsAttr }) },
+    sat: { name: "Satellite (Esri)", desc: "Highest-detail imagery", layer: L.layerGroup([
+      L.tileLayer(SRC.esriImg, { maxNativeZoom: 19, maxZoom: 18, attribution: "Imagery © Esri, Maxar, Earthstar Geographics" }),
+    ]) },
+    usgsSat: { name: "Satellite (USGS)", desc: "Public-domain imagery", layer: L.tileLayer(SRC.usgsImg, { maxNativeZoom: 16, maxZoom: 18, attribution: usgsAttr }) },
+    streets: { name: "Streets (OpenStreetMap)", desc: "Roads and towns", layer: L.tileLayer(SRC.osm, { maxZoom: 18, maxNativeZoom: 19, attribution: '© <a href="https://www.openstreetmap.org/copyright" target="_blank">OpenStreetMap</a> contributors' }) },
+  };
+
+  map.createPane("land"); map.getPane("land").style.zIndex = 350;
+  map.createPane("lines"); map.getPane("lines").style.zIndex = 420;
+
+  const wmaLayer = L.esri.featureLayer({
+    url: SRC.wma, pane: "overlayPane", minZoom: 6, simplifyFactor: 0.4, precision: 5,
+    style: () => ({ color: "#ad1457", weight: 2, fillColor: "#ad1457", fillOpacity: 0.08, dashArray: "6 4" }),
+    onEachFeature: (f, l) => l.bindTooltip(esc(f.properties.SHORTNAME || f.properties.WMANAME), { sticky: true, className: "measure-label" }),
+  });
+  const olapLayer = L.esri.featureLayer({
+    url: SRC.olap, minZoom: 7, simplifyFactor: 0.4, precision: 5,
+    where: "AccessType IS NULL OR AccessType <> 'Property Removed from OLAP'",
+    style: (f) => { const c = OLAP_COLORS[f.properties.WIACAT] || "#455a64"; return { color: c, weight: 2, fillColor: c, fillOpacity: 0.28 }; },
+    onEachFeature: (f, l) => l.bindTooltip("OLAP: " + esc(f.properties.WIACAT), { sticky: true, className: "measure-label" }),
+  });
+
+  const overlays = {
+    padus: { name: "Public & protected land", desc: "USGS PAD-US, nationwide, colored by who manages it", on: true, opacity: 0.5, legend: "pad",
+      layer: L.tileLayer(SRC.padusTiles, { pane: "land", opacity: 0.5, maxNativeZoom: 16, maxZoom: 18, attribution: "PAD-US, USGS GAP" }) },
+    blm: { name: "Federal & state agency land (BLM)", desc: "BLM surface management map, agency colors. Best in the West.", on: false, opacity: 0.5,
+      layer: L.tileLayer(SRC.blmSma, { pane: "land", opacity: 0.5, maxNativeZoom: 16, maxZoom: 18, attribution: "BLM" }) },
+    wma: { name: "Oklahoma WMAs", desc: "ODWC wildlife management areas, public fishing and hunting areas", on: true, legend: "wma", layer: wmaLayer },
+    olap: { name: "Oklahoma walk-in areas (OLAP)", desc: "Private land leased for public hunting and fishing. Land Access Permit required.", on: true, legend: "olap", layer: olapLayer },
+    water: { name: "Rivers, streams & lakes", desc: "USGS National Hydrography Dataset", on: true, opacity: 0.9,
+      layer: L.tileLayer(SRC.hydroTiles, { pane: "lines", opacity: 0.9, maxNativeZoom: 16, maxZoom: 18, attribution: "USGS NHD" }) },
+    plss: { name: "Township & section lines", desc: "BLM PLSS grid, shows at zoom 11 and closer", on: false, opacity: 0.8,
+      layer: L.esri.dynamicMapLayer({ url: SRC.plss, layers: [1, 2], opacity: 0.8, minZoom: 11, pane: "lines", attribution: "BLM CadNSDI" }) },
+  };
+
+  const prefs = store.get("layers", null);
+  let currentBase = (prefs && prefs.base) || "topo";
+  if (!basemaps[currentBase]) currentBase = "topo";
+  basemaps[currentBase].layer.addTo(map);
+  for (const [k, o] of Object.entries(overlays)) {
+    if (prefs && prefs.on && k in prefs.on) o.on = prefs.on[k];
+    if (prefs && prefs.op && k in prefs.op) { o.opacity = prefs.op[k]; o.layer.setOpacity && o.layer.setOpacity(o.opacity); }
+    if (o.on) o.layer.addTo(map);
+  }
+  const saveLayers = () => store.set("layers", {
+    base: currentBase,
+    on: Object.fromEntries(Object.entries(overlays).map(([k, o]) => [k, o.on])),
+    op: Object.fromEntries(Object.entries(overlays).filter(([, o]) => o.opacity != null).map(([k, o]) => [k, o.opacity])),
+  });
+
+  // ---------- Layers sheet ----------
+  function renderLayers() {
+    const legendHtml = (kind) => {
+      if (kind === "pad") return `<div class="legend">${PAD_LEGEND.map(([n, d]) => `<span><img alt="" src="data:image/png;base64,${d}">${esc(n)}</span>`).join("")}</div>`;
+      if (kind === "olap") return `<div class="legend">${Object.entries(OLAP_COLORS).map(([n, c]) => `<span><i style="background:${c}"></i>${esc(n.replace("Walk-In ", ""))}</span>`).join("")}</div>`;
+      if (kind === "wma") return `<div class="legend"><span><i style="border:2px dashed #ad1457"></i>WMA boundary</span></div>`;
+      return "";
+    };
+    $("#layersBody").innerHTML = `
+      <div class="group"><div class="label">Base map</div>
+        ${Object.entries(basemaps).map(([k, b]) => `
+          <label class="opt"><input type="radio" name="base" value="${k}" ${k === currentBase ? "checked" : ""}>
+            <span><span class="name">${esc(b.name)}</span><br><span class="desc">${esc(b.desc)}</span></span></label>`).join("")}
+      </div>
+      <div class="group"><div class="label">Overlays</div>
+        ${Object.entries(overlays).map(([k, o]) => `
+          <label class="opt"><input type="checkbox" data-ov="${k}" ${o.on ? "checked" : ""}>
+            <span><span class="name">${esc(o.name)}</span><br><span class="desc">${esc(o.desc)}</span></span></label>
+          ${o.on && o.legend ? legendHtml(o.legend) : ""}
+          ${o.on && o.opacity != null ? `<div class="slider"><span>Opacity</span><input type="range" min="0.1" max="1" step="0.05" value="${o.opacity}" data-op="${k}" aria-label="${esc(o.name)} opacity"></div>` : ""}
+        `).join("")}
+      </div>
+      <div class="group"><div class="label">Offline</div>
+        <p class="small muted">Saves the base map and public-land shading for the area on screen (and 3 zoom levels closer) so it works without signal.</p>
+        <div class="btnrow"><button class="btn primary" id="saveOffline">Save this area for offline</button><button class="btn" id="clearOffline">Clear saved maps</button></div>
+        <p class="small muted" id="offlineStatus"></p>
+      </div>
+      <p class="small muted">Not affiliated with any commercial mapping app. Public land lines can be wrong or out of date. Look for posted boundary signs.</p>`;
+    $("#layersBody").querySelectorAll('input[name="base"]').forEach((el) => el.addEventListener("change", () => {
+      map.removeLayer(basemaps[currentBase].layer); currentBase = el.value; basemaps[currentBase].layer.addTo(map); saveLayers();
+    }));
+    $("#layersBody").querySelectorAll("input[data-ov]").forEach((el) => el.addEventListener("change", () => {
+      const o = overlays[el.dataset.ov]; o.on = el.checked; o.on ? o.layer.addTo(map) : map.removeLayer(o.layer); saveLayers(); renderLayers();
+    }));
+    $("#layersBody").querySelectorAll("input[data-op]").forEach((el) => el.addEventListener("input", () => {
+      const o = overlays[el.dataset.op]; o.opacity = +el.value; o.layer.setOpacity(o.opacity); saveLayers();
+    }));
+    $("#saveOffline").addEventListener("click", saveOffline);
+    $("#clearOffline").addEventListener("click", async () => {
+      if ("caches" in window) await caches.delete("pg-tiles");
+      $("#offlineStatus").textContent = "Saved maps cleared.";
+    });
+  }
+  $("#layersBtn").addEventListener("click", () => { const p = $("#layersPanel"); p.hidden = !p.hidden; if (!p.hidden) renderLayers(); });
+  document.querySelectorAll("[data-close]").forEach((b) => b.addEventListener("click", () => ($("#" + b.dataset.close).hidden = true)));
+
+  // ---------- Helpers ----------
+  function toast(msg, ms = 2600) { const t = $("#toast"); t.textContent = msg; t.hidden = false; clearTimeout(toast._t); toast._t = setTimeout(() => (t.hidden = true), ms); }
+  async function getJSON(url, params, timeout = 12000) {
+    const u = new URL(url); Object.entries(params || {}).forEach(([k, v]) => u.searchParams.set(k, v));
+    const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), timeout);
+    try { const r = await fetch(u, { signal: ctl.signal }); if (!r.ok) throw new Error("HTTP " + r.status); const j = await r.json(); if (j.error) throw new Error(j.error.message || "Service error"); return j; }
+    finally { clearTimeout(t); }
+  }
+  const pointQuery = (lng, lat, extra) => ({
+    f: "json", geometry: `${lng},${lat}`, geometryType: "esriGeometryPoint", inSR: 4326, outSR: 4326,
+    spatialRel: "esriSpatialRelIntersects", outFields: "*", returnGeometry: false, ...extra,
+  });
+  const fmtAcres = (a) => (a ? Math.round(a).toLocaleString() + " acres" : "");
+  const fmtLL = (ll) => `${ll.lat.toFixed(5)}, ${ll.lng.toFixed(5)}`;
+
+  // ---------- Panel ----------
+  const panel = $("#panel");
+  function openPanel(html) { $("#panelBody").innerHTML = html; panel.hidden = false; panel.scrollTop = 0; $("#layersPanel").hidden = true; }
+  function closePanel() { panel.hidden = true; panel.classList.remove("expanded"); highlight.clearLayers(); tapMarker.remove(); }
+  $("#panelClose").addEventListener("click", closePanel);
+  $("#panelHandle").addEventListener("click", () => panel.classList.toggle("expanded"));
+
+  // ---------- Tap to identify ----------
+  const highlight = L.geoJSON(null, { style: { color: "#ffd600", weight: 4, fill: false } }).addTo(map);
+  const tapMarker = L.circleMarker([0, 0], { radius: 7, color: "#fff", weight: 3, fillColor: "#16302b", fillOpacity: 1 });
+  let idSeq = 0;
+
+  async function identify(latlng) {
+    const seq = ++idSeq;
+    highlight.clearLayers(); tapMarker.setLatLng(latlng).addTo(map);
+    openPanel(`<h2>Looking up this spot <span class="spinner"></span></h2><div class="coords">${fmtLL(latlng)}</div>`);
+    const { lat, lng } = latlng;
+    const size = map.getSize(); const b = map.getBounds();
+    const offset = Math.max(0.00001, (b.getEast() - b.getWest()) / size.x);
+
+    const jobs = {
+      padus: getJSON(SRC.padusQuery, pointQuery(lng, lat, {
+        where: "Category IN ('Fee','Easement')", returnGeometry: true, geometryPrecision: 5, maxAllowableOffset: offset,
+        orderByFields: "GIS_Acres ASC",
+      })),
+      wma: getJSON(SRC.wma + "/query", pointQuery(lng, lat, { returnGeometry: true, geometryPrecision: 5, maxAllowableOffset: offset })),
+      olap: getJSON(SRC.olap + "/query", pointQuery(lng, lat, { returnGeometry: true, geometryPrecision: 5 })),
+      county: getJSON(SRC.county, pointQuery(lng, lat, { outFields: "NAME,BASENAME,STATE" })),
+      water: getJSON(SRC.nhd + "/identify", {
+        f: "json", geometry: `${lng},${lat}`, geometryType: "esriGeometryPoint", sr: 4326, layers: "all:6,12",
+        tolerance: 6, mapExtent: `${b.getWest()},${b.getSouth()},${b.getEast()},${b.getNorth()}`, imageDisplay: `${size.x},${size.y},96`, returnGeometry: false,
+      }),
+      plss: map.getZoom() >= 9 ? getJSON(SRC.plss + "/identify", {
+        f: "json", geometry: `${lng},${lat}`, geometryType: "esriGeometryPoint", sr: 4326, layers: "all:1,2", tolerance: 0,
+        mapExtent: `${b.getWest()},${b.getSouth()},${b.getEast()},${b.getNorth()}`, imageDisplay: `${size.x},${size.y},96`, returnGeometry: false,
+      }) : Promise.resolve(null),
+    };
+    const keys = Object.keys(jobs);
+    const settled = await Promise.allSettled(Object.values(jobs));
+    if (seq !== idSeq) return;
+    const res = {}; const failed = [];
+    settled.forEach((s, i) => { if (s.status === "fulfilled") res[keys[i]] = s.value; else { res[keys[i]] = null; failed.push(keys[i]); } });
+
+    const padus = (res.padus?.features || []);
+    const wmaF = res.wma?.features?.[0]; const olapF = res.olap?.features?.[0];
+    const wma = wmaF?.attributes; const olap = olapF && olapF.attributes.AccessType !== "Property Removed from OLAP" ? olapF.attributes : null;
+    const county = res.county?.features?.[0]?.attributes;
+    const wres = res.water?.results || [];
+    const nm = (a) => { const n = a.GNIS_NAME || a.gnis_name || a["GNIS Name"]; return n && n !== "Null" ? n : null; };
+    const named = [...new Set(wres.map((r) => nm(r.attributes)).filter(Boolean))];
+    const streamHit = wres.some((r) => r.layerId === 6);
+    const water = named.length || streamHit ? (named.length ? named : ["Unnamed stream or pond"]) : null;
+    let tw = null, sec = null;
+    (res.plss?.results || []).forEach((r) => { const a = r.attributes;
+      if (r.layerId === 1) tw = a.TWNSHPLAB || a["Township Label"] || tw;
+      if (r.layerId === 2) sec = a["First Division Label"] || a.FRSTDIVLAB || sec; });
+    const plssLabels = tw ? ["T" + tw.replace(/\s+/, " R") + (sec ? " Sec " + sec : "")] : [];
+
+    // Highlight the most specific boundary
+    const hl = olapF || wmaF || padus[0];
+    if (hl?.geometry?.rings) highlight.addData({ type: "Feature", geometry: { type: "Polygon", coordinates: hl.geometry.rings } });
+
+    const rules = R.requirementsFor({ padus: padus.map((f) => f.attributes), wma, olap, water: streamHit });
+
+    // Title
+    let title, subtitle, chip = "";
+    if (olap) { title = `OLAP ${olap.WIACAT}`; subtitle = `${olap.OLAPID || ""} · ${fmtAcres(olap.Acres)}`; chip = `<span class="chip warn">Land Access Permit</span>`; }
+    else if (wma) { title = wma.WMANAME || wma.SHORTNAME; subtitle = `${(wma.OWNERSHIP || "").trim() || "ODWC"} · ${fmtAcres(wma.ACRES)}`; chip = `<span class="chip info">${esc(wma.WMATYPE)}</span>`; }
+    else if (padus[0]) { const a = padus[0].attributes; title = a.Unit_Nm || a.Loc_Nm || "Public land"; subtitle = R.MANAGERS[a.Mang_Name] || a.Mang_Name;
+      const acc = R.ACCESS[a.Pub_Access]; if (acc) chip = `<span class="chip ${acc.cls}">${acc.label}</span>`; }
+    else { title = "Private or unmapped land"; subtitle = "No public land found at this spot"; chip = `<span class="chip bad">Permission needed</span>`; }
+
+    const padusCards = padus.slice(0, 3).map((f) => {
+      const a = f.attributes; const acc = R.ACCESS[a.Pub_Access];
+      return `<div class="card"><div class="title">${esc(a.Unit_Nm || a.Loc_Nm)}</div>
+        <dl class="kv">
+          <dt>Managed by</dt><dd>${esc(R.MANAGERS[a.Mang_Name] || a.Mang_Name)}${a.Loc_Mang && a.Loc_Mang !== a.Unit_Nm ? " · " + esc(a.Loc_Mang) : ""}</dd>
+          <dt>Owner</dt><dd>${esc(R.MANAGERS[a.Own_Name] || a.Own_Name)}</dd>
+          <dt>Type</dt><dd>${esc(a.Category)}${a.Des_Tp ? " · " + esc(a.Des_Tp) : ""}</dd>
+          <dt>Access</dt><dd>${acc ? `<span class="chip ${acc.cls}">${acc.label}</span>` : esc(a.Pub_Access)}</dd>
+          ${a.GIS_Acres ? `<dt>Size</dt><dd>${fmtAcres(a.GIS_Acres)}</dd>` : ""}
+        </dl></div>`;
+    }).join("");
+
+    const olapCard = olap ? `<div class="card"><div class="title">${esc(olap.WIACAT)}</div><dl class="kv">
+        ${olap.Cover && olap.Cover.trim() ? `<dt>Cover</dt><dd>${esc(olap.Cover)}</dd>` : ""}
+        ${olap.Species && olap.Species.trim() ? `<dt>Species</dt><dd>${esc(olap.Species)}</dd>` : ""}
+        ${olap.WIASeason && olap.WIASeason.trim() ? `<dt>Open</dt><dd>${esc(olap.WIASeason)}</dd>` : ""}
+        ${olap.Comment ? `<dt>Notes</dt><dd>${esc(olap.Comment)}</dd>` : ""}
+        <dt>Size</dt><dd>${fmtAcres(olap.Acres)}</dd></dl></div>` : "";
+    const wmaCard = wma ? `<div class="card"><div class="title">${esc(wma.WMANAME)}</div><dl class="kv">
+        <dt>Type</dt><dd>${esc(wma.WMATYPE)}</dd><dt>Region</dt><dd>${esc(wma.REGION)}</dd><dt>Owner</dt><dd>${esc((wma.OWNERSHIP || "").trim() || "ODWC")}</dd>
+        <dt>Size</dt><dd>${fmtAcres(wma.ACRES)}</dd></dl></div>` : "";
+
+    const reqHtml = rules.items.map((r) => `<li class="${r.level}"><span>${esc(r.text)}${r.price ? `<br><span class="price small">${esc(r.price)}</span>` : ""}</span></li>`).join("");
+    const linkHtml = rules.links.map(([n, u]) => `<a class="btn" href="${esc(u)}" target="_blank" rel="noopener">${esc(n)}</a>`).join("");
+
+    const countyName = county ? county.NAME || county.BASENAME : null;
+    const ownerSearch = countyName ? `https://www.google.com/search?q=${encodeURIComponent(countyName + " Oklahoma county assessor parcel map")}` : null;
+
+    openPanel(`
+      <h2>${esc(title)}</h2>
+      <div class="muted">${esc(subtitle || "")}</div>
+      <div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap">${chip}</div>
+      <div class="coords" style="margin-top:8px">${fmtLL(latlng)}${countyName ? " · " + esc(countyName) : ""}${plssLabels.length ? " · " + esc(plssLabels.join(" · ")) : ""}</div>
+      <div class="btnrow"><button class="btn" id="pinHere">Save waypoint</button><button class="btn" id="copyLL">Copy coordinates</button>
+        <a class="btn" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}">Directions</a></div>
+
+      <h3>What you need here (Oklahoma)</h3>
+      <ul class="req">${reqHtml}</ul>
+      <div class="btnrow">${linkHtml}</div>
+      <p class="small muted">Fees checked against ODWC on ${R.CHECKED}. Seasons and area rules change; confirm before you go.</p>
+
+      ${olapCard || wmaCard ? `<h3>Area details</h3>${olapCard}${wmaCard}` : ""}
+      ${padusCards ? `<h3>Land ownership (PAD-US)</h3>${padusCards}` : ""}
+      ${water ? `<h3>Water nearby</h3><div class="card"><div class="title">${water.map(esc).join(", ")}</div><div class="sub">USGS National Hydrography Dataset</div></div>` : ""}
+      ${!padus.length && !wma && !olap ? `<h3>Who owns it?</h3><p>Free national data doesn't include private owner names. ${ownerSearch ? `Look it up on the <a href="${ownerSearch}" target="_blank" rel="noopener">${esc(countyName)} assessor's parcel map</a>.` : ""}</p>` : ""}
+      ${failed.length ? `<p class="small muted">Some sources didn't answer (${failed.map(esc).join(", ")}). Results may be incomplete.</p>` : ""}
+    `);
+    $("#pinHere").addEventListener("click", () => addWaypoint(latlng, title));
+    $("#copyLL").addEventListener("click", async () => { try { await navigator.clipboard.writeText(fmtLL(latlng)); toast("Coordinates copied"); } catch { toast(fmtLL(latlng)); } });
+  }
+
+  // ---------- Measure ----------
+  let measuring = false; const mPts = []; const mLine = L.polyline([], { color: "#d84315", weight: 3, dashArray: "6 6" }); const mDots = L.layerGroup();
+  function updateMeasure() {
+    mLine.setLatLngs(mPts); mDots.clearLayers();
+    mPts.forEach((p) => L.circleMarker(p, { radius: 4, color: "#d84315", fillOpacity: 1 }).addTo(mDots));
+    let d = 0; for (let i = 1; i < mPts.length; i++) d += mPts[i - 1].distanceTo(mPts[i]);
+    const mi = d / 1609.344;
+    $("#measureText").textContent = mPts.length < 2 ? "Tap the map to add points" : `${mi < 0.25 ? Math.round(d * 3.28084).toLocaleString() + " ft" : mi.toFixed(2) + " mi"}  (${(d / 1000).toFixed(2)} km)`;
+  }
+  function setMeasure(on) {
+    measuring = on; $("#measureBtn").classList.toggle("active", on); $("#measureBar").hidden = !on;
+    if (on) { closePanel(); mLine.addTo(map); mDots.addTo(map); } else { mPts.length = 0; updateMeasure(); mLine.remove(); mDots.remove(); }
+  }
+  $("#measureBtn").addEventListener("click", () => setMeasure(!measuring));
+  $("#measureDone").addEventListener("click", () => setMeasure(false));
+  $("#measureUndo").addEventListener("click", () => { mPts.pop(); updateMeasure(); });
+
+  map.on("click", (e) => { if (measuring) { mPts.push(e.latlng); updateMeasure(); } else identify(e.latlng); });
+
+  // ---------- Waypoints ----------
+  let waypoints = store.get("waypoints", []);
+  const wpLayer = L.layerGroup().addTo(map);
+  const wpIcon = L.divIcon({ className: "", html: '<div class="wp-icon" style="width:18px;height:18px"></div>', iconSize: [18, 18], iconAnchor: [9, 18] });
+  function drawWaypoints() {
+    wpLayer.clearLayers();
+    waypoints.forEach((w) => {
+      L.marker([w.lat, w.lng], { icon: wpIcon, title: w.name }).addTo(wpLayer).on("click", (e) => { L.DomEvent.stopPropagation(e); showWaypoints(w.id); });
+    });
+  }
+  function addWaypoint(ll, name) {
+    const w = { id: Date.now().toString(36), lat: +ll.lat.toFixed(6), lng: +ll.lng.toFixed(6), name: (name || "Waypoint").slice(0, 60), note: "", t: new Date().toISOString() };
+    waypoints.push(w); store.set("waypoints", waypoints); drawWaypoints(); toast("Waypoint saved");
+  }
+  function showWaypoints(focusId) {
+    tapMarker.remove(); highlight.clearLayers();
+    openPanel(`<h2>Waypoints</h2><div class="muted">${waypoints.length} saved on this device</div>
+      ${waypoints.slice().reverse().map((w) => `
+        <div class="card" ${w.id === focusId ? 'style="border-color:var(--accent)"' : ""}>
+          <input class="wpname" data-id="${w.id}" value="${esc(w.name)}" aria-label="Waypoint name" style="width:100%;font:600 15px var(--font);border:0;background:none;color:inherit;padding:0">
+          <div class="coords">${w.lat.toFixed(5)}, ${w.lng.toFixed(5)} · ${new Date(w.t).toLocaleDateString()}</div>
+          <div class="btnrow"><button class="btn" data-go="${w.id}">Go to</button><button class="btn" data-del="${w.id}">Delete</button></div>
+        </div>`).join("") || '<p class="muted">Tap the pin button or "Save waypoint" on any spot to add one.</p>'}
+      <div class="btnrow"><button class="btn primary" id="gpxOut">Export GPX</button>
+        <label class="btn" style="cursor:pointer">Import GPX<input type="file" id="gpxIn" accept=".gpx,application/gpx+xml" hidden></label></div>`);
+    $("#panelBody").querySelectorAll(".wpname").forEach((el) => el.addEventListener("change", () => {
+      const w = waypoints.find((x) => x.id === el.dataset.id); if (w) { w.name = el.value.slice(0, 60); store.set("waypoints", waypoints); }
+    }));
+    $("#panelBody").querySelectorAll("[data-go]").forEach((el) => el.addEventListener("click", () => {
+      const w = waypoints.find((x) => x.id === el.dataset.go); map.setView([w.lat, w.lng], Math.max(map.getZoom(), 14));
+    }));
+    $("#panelBody").querySelectorAll("[data-del]").forEach((el) => el.addEventListener("click", () => {
+      waypoints = waypoints.filter((x) => x.id !== el.dataset.del); store.set("waypoints", waypoints); drawWaypoints(); showWaypoints();
+    }));
+    $("#gpxOut").addEventListener("click", exportGPX);
+    $("#gpxIn").addEventListener("change", importGPX);
+  }
+  function exportGPX() {
+    const x = (s) => esc(s);
+    const gpx = `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="Public Ground" xmlns="http://www.topografix.com/GPX/1/1">\n` +
+      waypoints.map((w) => `  <wpt lat="${w.lat}" lon="${w.lng}"><time>${w.t}</time><name>${x(w.name)}</name>${w.note ? `<desc>${x(w.note)}</desc>` : ""}</wpt>`).join("\n") + "\n</gpx>\n";
+    const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([gpx], { type: "application/gpx+xml" }));
+    a.download = "public-ground-waypoints.gpx"; document.body.appendChild(a); a.click(); a.remove();
+  }
+  function importGPX(e) {
+    const f = e.target.files[0]; if (!f) return;
+    f.text().then((t) => {
+      const doc = new DOMParser().parseFromString(t, "application/xml"); let n = 0;
+      doc.querySelectorAll("wpt").forEach((p) => {
+        const lat = +p.getAttribute("lat"), lng = +p.getAttribute("lon"); if (!isFinite(lat) || !isFinite(lng)) return;
+        waypoints.push({ id: (Date.now() + n).toString(36), lat, lng, name: (p.querySelector("name")?.textContent || "Imported").slice(0, 60), note: "", t: new Date().toISOString() }); n++;
+      });
+      store.set("waypoints", waypoints); drawWaypoints(); showWaypoints(); toast(`Imported ${n} waypoints`);
+    });
+  }
+  $("#pinBtn").addEventListener("click", () => {
+    const c = map.getCenter(); addWaypoint(c, "Waypoint " + (waypoints.length + 1));
+  });
+  $("#pinBtn").addEventListener("contextmenu", (e) => { e.preventDefault(); showWaypoints(); });
+  map.on("contextmenu", (e) => addWaypoint(e.latlng, "Waypoint " + (waypoints.length + 1)));
+  drawWaypoints();
+
+  // ---------- Location ----------
+  let watchId = null; let meMarker = null; let meCircle = null; let follow = true;
+  $("#locateBtn").addEventListener("click", () => {
+    if (!("geolocation" in navigator)) return toast("This browser can't share location");
+    if (watchId !== null) { navigator.geolocation.clearWatch(watchId); watchId = null; meMarker?.remove(); meCircle?.remove(); $("#locateBtn").classList.remove("active"); return; }
+    $("#locateBtn").classList.add("active"); follow = true; toast("Finding you…");
+    watchId = navigator.geolocation.watchPosition((p) => {
+      const ll = L.latLng(p.coords.latitude, p.coords.longitude);
+      if (!meMarker) {
+        meMarker = L.marker(ll, { icon: L.divIcon({ className: "", html: '<div class="me-dot" style="width:18px;height:18px"></div>', iconSize: [18, 18] }), interactive: false }).addTo(map);
+        meCircle = L.circle(ll, { radius: p.coords.accuracy, color: "#1a73e8", weight: 1, fillOpacity: 0.1, interactive: false }).addTo(map);
+      } else { meMarker.setLatLng(ll); meCircle.setLatLng(ll).setRadius(p.coords.accuracy); }
+      if (!meMarker._map) { meMarker.addTo(map); meCircle.addTo(map); }
+      if (follow) { map.setView(ll, Math.max(map.getZoom(), 14)); follow = false; }
+    }, (err) => { toast(err.code === 1 ? "Location permission was denied" : "Couldn't get your location"); $("#locateBtn").classList.remove("active"); watchId = null; },
+    { enableHighAccuracy: true, maximumAge: 5000, timeout: 20000 });
+  });
+
+  // ---------- Search ----------
+  $("#searchForm").addEventListener("submit", async (e) => {
+    e.preventDefault(); const q = $("#searchInput").value.trim(); if (!q) return;
+    const m = q.match(/^\s*(-?\d+(?:\.\d+)?)\s*[, ]\s*(-?\d+(?:\.\d+)?)\s*$/);
+    if (m) { const ll = L.latLng(+m[1], +m[2]); map.setView(ll, 14); identify(ll); return; }
+    try {
+      const r = await getJSON("https://nominatim.openstreetmap.org/search", { q, format: "json", limit: 5, countrycodes: "us" });
+      if (!r.length) return toast("No match found");
+      const best = r[0]; const bb = best.boundingbox.map(Number);
+      map.fitBounds([[bb[0], bb[2]], [bb[1], bb[3]]], { maxZoom: 14 }); $("#searchInput").blur();
+    } catch { toast("Search is offline right now"); }
+  });
+
+  // ---------- Rules panel ----------
+  $("#rulesBtn").addEventListener("click", () => {
+    tapMarker.remove(); highlight.clearLayers();
+    openPanel(`<h2>Oklahoma licenses & access</h2><div class="muted">Fees from ODWC, checked ${R.CHECKED}</div>
+      <h3>Licenses and permits</h3>
+      <div style="overflow-x:auto"><table class="fees"><thead><tr><th>License</th><th class="n">Resident</th><th class="n">Nonres.</th></tr></thead><tbody>
+      ${R.FEES.map(([n, r, nr, note]) => `<tr><td>${esc(n)}${note ? `<br><span class="small muted">${esc(note)}</span>` : ""}</td><td class="n">${R.usd(r)}</td><td class="n">${R.usd(nr)}</td></tr>`).join("")}
+      </tbody></table></div>
+      <h3>Where you can go</h3>
+      <ul class="req">
+        <li class="must"><span><b>Private land:</b> you need the landowner's permission to hunt, fish or trap.</span></li>
+        <li><span><b>WMAs:</b> open to the public with a hunting or fishing license or a Wildlife Conservation Passport. Each area has its own seasons, methods and sign-in rules.</span></li>
+        <li class="must"><span><b>OLAP walk-in areas:</b> private land open to the public through ODWC. Land Access Permit required (residents 18 to 63, all nonresidents). Walk-in hunting is archery and shotgun only. Limited Access areas require online check-in.</span></li>
+        <li><span><b>Corps of Engineers lakes and national forest:</b> generally open under state rules, except parks, campgrounds and posted safety zones.</span></li>
+        <li class="must"><span><b>State school land (Land Office):</b> leased to private lessees. Not open to public hunting.</span></li>
+        <li class="note"><span><b>Streams:</b> on most Oklahoma streams the bed and banks belong to the adjacent landowner.</span></li>
+      </ul>
+      <div class="btnrow">
+        <a class="btn" target="_blank" rel="noopener" href="${R.LINKS.fees}">All license fees</a>
+        <a class="btn" target="_blank" rel="noopener" href="${R.LINKS.seasons}">Hunting regulations</a>
+        <a class="btn" target="_blank" rel="noopener" href="${R.LINKS.fishing}">Fishing regulations</a>
+        <a class="btn" target="_blank" rel="noopener" href="${R.LINKS.wmaRegs}">WMA rules by area</a>
+        <a class="btn primary" target="_blank" rel="noopener" href="${R.LINKS.buy}">Buy a license</a>
+      </div>
+      <h3>Your waypoints</h3><button class="btn" id="openWps">Open waypoints (${waypoints.length})</button>`);
+    $("#openWps").addEventListener("click", () => showWaypoints());
+  });
+
+  // ---------- Offline ----------
+  function tileList(bounds, z0, z1, limit) {
+    const out = [];
+    for (let z = z0; z <= z1; z++) {
+      const nw = map.project(bounds.getNorthWest(), z).divideBy(256).floor();
+      const se = map.project(bounds.getSouthEast(), z).divideBy(256).floor();
+      for (let x = nw.x; x <= se.x; x++) for (let y = nw.y; y <= se.y; y++) { out.push({ z, x, y }); if (out.length > limit) return null; }
+    }
+    return out;
+  }
+  async function saveOffline() {
+    const st = $("#offlineStatus");
+    if (!navigator.serviceWorker?.controller) { st.textContent = "Offline saving needs the app opened from its local web address (run start.command), not as a file."; return; }
+    const z = map.getZoom(); const z1 = Math.min(z + 3, 16);
+    const tiles = tileList(map.getBounds(), Math.max(z, 8), z1, 3000);
+    if (!tiles) { st.textContent = "That's a big area. Zoom in a bit and try again."; return; }
+    const templates = [currentBase === "topo" ? SRC.topo : currentBase === "usgsSat" ? SRC.usgsImg : currentBase === "sat" ? SRC.esriImg : SRC.topo, SRC.padusTiles, SRC.hydroTiles];
+    const urls = tiles.flatMap((t) => templates.map((tpl) => tpl.replace("{z}", t.z).replace("{x}", t.x).replace("{y}", t.y)));
+    let done = 0, bad = 0; const conc = 8; let i = 0;
+    st.textContent = `Saving 0 of ${urls.length} map tiles…`;
+    await Promise.all(Array.from({ length: conc }, async () => {
+      while (i < urls.length) { const u = urls[i++]; try { await fetch(u, { mode: "cors" }); } catch { bad++; } done++; if (done % 25 === 0) st.textContent = `Saving ${done} of ${urls.length} map tiles…`; }
+    }));
+    st.textContent = `Saved ${done - bad} tiles for offline use${bad ? ` (${bad} failed)` : ""}. WMA, OLAP and tap-for-info still need signal.`;
+  }
+
+  if ("serviceWorker" in navigator && location.protocol.startsWith("http")) {
+    navigator.serviceWorker.register("sw.js").catch(() => {});
+  }
+
+  // Open with the rules panel the very first time so the app explains itself.
+  if (!store.get("seen", false)) { store.set("seen", true); setTimeout(() => $("#rulesBtn").click(), 400); }
+})();

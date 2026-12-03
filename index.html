@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Public Ground</title>
+<meta name="description" content="Free map of public land, waterways and access rules.">
+<meta name="theme-color" content="#16302b">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.css">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div id="app">
+  <header class="topbar">
+    <div class="brand">
+      <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M3 26 12 11l5 8 4-6 8 13z" fill="currentColor"/><circle cx="23" cy="8" r="3" fill="currentColor"/></svg>
+      <span>Public Ground</span>
+    </div>
+    <form id="searchForm" class="search" role="search">
+      <input id="searchInput" type="search" placeholder="Search a place or paste lat, lon" autocomplete="off" aria-label="Search">
+    </form>
+    <button id="layersBtn" class="iconbtn" aria-label="Layers" title="Layers">
+      <svg viewBox="0 0 24 24"><path d="M12 3 2 8l10 5 10-5zM2 12l10 5 10-5M2 16l10 5 10-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>
+    </button>
+  </header>
+
+  <div id="map" aria-label="Map"></div>
+
+  <div class="fabs">
+    <button id="locateBtn" class="fab" title="Show my location" aria-label="Show my location">
+      <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4" fill="currentColor"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="12" r="7.5" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+    </button>
+    <button id="pinBtn" class="fab" title="Drop a waypoint at map center" aria-label="Drop waypoint">
+      <svg viewBox="0 0 24 24"><path d="M12 22s7-7.2 7-12.5A7 7 0 0 0 5 9.5C5 14.8 12 22 12 22z" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="9.5" r="2.5" fill="currentColor"/></svg>
+    </button>
+    <button id="measureBtn" class="fab" title="Measure distance" aria-label="Measure distance">
+      <svg viewBox="0 0 24 24"><path d="M3 17 17 3l4 4L7 21z" fill="none" stroke="currentColor" stroke-width="2"/><path d="m7 13 2 2m1-5 2 2m1-5 2 2" stroke="currentColor" stroke-width="2"/></svg>
+    </button>
+    <button id="rulesBtn" class="fab" title="Oklahoma licenses and rules" aria-label="Licenses and rules">
+      <svg viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="18" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8 8h8M8 12h8M8 16h5" stroke="currentColor" stroke-width="2"/></svg>
+    </button>
+  </div>
+
+  <div id="crosshair" hidden></div>
+  <div id="measureBar" class="measurebar" hidden>
+    <span id="measureText">Tap the map to add points</span>
+    <button id="measureUndo" class="textbtn">Undo</button>
+    <button id="measureDone" class="textbtn">Done</button>
+  </div>
+
+  <aside id="panel" class="panel" aria-live="polite" hidden>
+    <div class="panel-handle" id="panelHandle"></div>
+    <button id="panelClose" class="panel-close" aria-label="Close">×</button>
+    <div id="panelBody"></div>
+  </aside>
+
+  <aside id="layersPanel" class="sheet" hidden>
+    <div class="sheet-head"><h2>Map layers</h2><button class="panel-close" data-close="layersPanel" aria-label="Close">×</button></div>
+    <div id="layersBody"></div>
+  </aside>
+
+  <div id="toast" class="toast" role="status" hidden></div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.js"></script>
+<script src="https://unpkg.com/esri-leaflet@3.0.12/dist/esri-leaflet.js"></script>
+<script src="ok-rules.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
