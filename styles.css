@@ -69,7 +69,7 @@ body { font: 15px/1.45 var(--font); color: var(--text); background: var(--paper)
   background: linear-gradient(var(--bad), var(--bad)) center/2px 100% no-repeat, linear-gradient(var(--bad), var(--bad)) center/100% 2px no-repeat; }
 
 .measurebar {
-  position: absolute; left: 50%; transform: translateX(-50%); bottom: calc(env(safe-area-inset-bottom, 0px) + 18px);
+  position: absolute; left: 50%; transform: translateX(-50%); bottom: calc(env(safe-area-inset-bottom, 0px) + 70px);
   background: var(--paper); border: 1px solid var(--line); box-shadow: var(--shadow); border-radius: 12px;
   padding: 8px 10px 8px 14px; display: flex; gap: 10px; align-items: center; z-index: 950; font-variant-numeric: tabular-nums;
 }
@@ -158,3 +158,8 @@ table.fees td.n, table.fees th.n { text-align: right; white-space: nowrap; }
 .poi.alert { background: #e65100; border-radius: 50%; }
 .poi.usfs { background: #2e7d32; border-radius: 50%; font-size: 10px; }
 .leaflet-popup-content { font: 13px/1.4 var(--font); }
+.radarctl { position: absolute; left: 50%; transform: translateX(-50%); bottom: calc(env(safe-area-inset-bottom, 0px) + 18px); z-index: 900; white-space: nowrap;
+  background: var(--paper); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow); padding: 4px 12px 4px 4px;
+  display: flex; align-items: center; gap: 8px; font-size: 13px; font-variant-numeric: tabular-nums; }
+.fc { display: grid; gap: 1px; padding: 6px 0; border-bottom: 1px solid var(--line); font-size: 13px; }
+.fc:last-child { border-bottom: 0; }

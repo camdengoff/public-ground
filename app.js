@@ -135,6 +135,80 @@
         ${/^https:\/\//.test(a.recareaurl || "") ? `<br><a href="${esc(a.recareaurl)}" target="_blank" rel="noopener">Forest Service page</a>` : ""}<br><span class="small muted">U.S. Forest Service</span>`); },
   });
 
+  // ---------- Weather ----------
+  map.createPane("wx"); map.getPane("wx").style.zIndex = 430;
+  const IEM = "https://mesonet.agron.iastate.edu/cache/tile.py/1.0.0/";
+  const RADAR_FRAMES = ["-m50m", "-m45m", "-m40m", "-m35m", "-m30m", "-m25m", "-m20m", "-m15m", "-m10m", "-m05m", ""];
+  let wxStamp = Date.now();
+  const radarTile = (suffix) => L.tileLayer(`${IEM}nexrad-n0q-900913${suffix}/{z}/{x}/{y}.png?t={t}`, {
+    t: () => wxStamp, pane: "wx", opacity: 0, maxNativeZoom: 12, maxZoom: 18, attribution: "Radar: NWS NEXRAD via Iowa Environmental Mesonet" });
+  const radarFrames = RADAR_FRAMES.map(radarTile);
+  const radarLayer = L.layerGroup([radarFrames[radarFrames.length - 1]]);
+  let radarOpacity = 0.7, loopTimer = null, loopIdx = RADAR_FRAMES.length - 1;
+  radarFrames[radarFrames.length - 1].setOpacity(radarOpacity);
+  radarLayer.setOpacity = (o) => { radarOpacity = o; radarFrames.forEach((f, i) => f.setOpacity(loopTimer ? (i === loopIdx ? o : 0) : (i === radarFrames.length - 1 ? o : 0))); };
+  function stopLoop() {
+    clearInterval(loopTimer); loopTimer = null;
+    radarFrames.forEach((f, i) => { if (i < radarFrames.length - 1) radarLayer.removeLayer(f); });
+    radarFrames[radarFrames.length - 1].setOpacity(radarOpacity); updateLoopUI();
+  }
+  function startLoop() {
+    radarFrames.forEach((f) => { f.setOpacity(0); radarLayer.addLayer(f); });
+    loopIdx = 0;
+    loopTimer = setInterval(() => {
+      radarFrames[loopIdx].setOpacity(0);
+      loopIdx = (loopIdx + 1) % radarFrames.length;
+      radarFrames[loopIdx].setOpacity(radarOpacity); updateLoopUI();
+    }, 600);
+    updateLoopUI();
+  }
+  function updateLoopUI() {
+    const box = $("#radarCtl"); if (!box) return;
+    box.hidden = !map.hasLayer(radarLayer);
+    $("#radarPlay").textContent = loopTimer ? "❚❚ Pause" : "▶ Play loop";
+    const mins = loopTimer ? (RADAR_FRAMES.length - 1 - loopIdx) * 5 : 0;
+    const t = new Date(Date.now() - mins * 60000);
+    $("#radarTime").textContent = `Radar ${mins ? mins + " min ago" : "now"} · ${t.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`;
+  }
+  radarLayer.on("add", () => setTimeout(updateLoopUI)); radarLayer.on("remove", () => { if (loopTimer) stopLoop(); setTimeout(updateLoopUI); });
+
+  const warnLayer = L.esri.dynamicMapLayer({
+    url: "https://mapservices.weather.noaa.gov/eventdriven/rest/services/WWA/watch_warn_adv/MapServer",
+    layers: [1], opacity: 0.55, pane: "wx", attribution: "NWS watches & warnings" });
+  const satColor = L.tileLayer("https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/GOES-East_ABI_GeoColor/default/default/GoogleMapsCompatible_Level7/{z}/{y}/{x}.jpg", {
+    pane: "wx", opacity: 0.75, maxNativeZoom: 7, maxZoom: 18, attribution: "GOES-East GeoColor: NASA GIBS / NOAA" });
+  const satIR = L.tileLayer(`${IEM}goes_east_fulldisk_ch13/{z}/{x}/{y}.png?t={t}`, {
+    t: () => wxStamp, pane: "wx", opacity: 0.6, maxNativeZoom: 9, maxZoom: 18, attribution: "GOES-East infrared via Iowa Environmental Mesonet" });
+
+  // Refresh live weather every 5 minutes while the app is open.
+  setInterval(() => {
+    wxStamp = Date.now();
+    [radarFrames[radarFrames.length - 1], satIR].forEach((l) => map.hasLayer(l) && l.redraw());
+    if (map.hasLayer(warnLayer)) warnLayer.refresh();
+    updateLoopUI();
+  }, 5 * 60000);
+
+  async function loadWeather(latlng, seq) {
+    const box = $("#wxBox"); if (!box) return;
+    const { lat, lng } = latlng;
+    const [alerts, fc] = await Promise.allSettled([
+      getJSON("https://mapservices.weather.noaa.gov/eventdriven/rest/services/WWA/watch_warn_adv/MapServer/1/query", pointQuery(lng, lat, { outFields: "prod_type,expiration,url,sig" })),
+      getJSON(`https://api.weather.gov/points/${lat.toFixed(4)},${lng.toFixed(4)}`).then((p) => getJSON(p.properties.forecast)),
+    ]);
+    if (seq !== idSeq || !document.body.contains(box)) return;
+    const al = alerts.status === "fulfilled" ? alerts.value.features.map((f) => f.attributes) : [];
+    const periods = fc.status === "fulfilled" ? fc.value.properties.periods.slice(0, 4) : [];
+    const sevCls = (a) => (a.sig === "W" ? "bad" : a.sig === "A" ? "warn" : "info");
+    const nwsPage = `https://forecast.weather.gov/MapClick.php?lat=${lat.toFixed(4)}&lon=${lng.toFixed(4)}`;
+    box.innerHTML = `
+      ${al.length ? al.map((a) => `<div class="card"><span class="chip ${sevCls(a)}">${esc(a.prod_type)}</span>
+        <div class="sub" style="margin-top:4px">Until ${esc(new Date(a.expiration).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" }))}</div></div>`).join("")
+        : `<p class="small muted">No active NWS watches or warnings here.</p>`}
+      ${periods.length ? `<div class="card">${periods.map((p) => `<div class="fc"><b>${esc(p.name)}</b><span>${esc(p.temperature)}°${esc(p.temperatureUnit)} · ${esc(p.shortForecast)}${p.windSpeed ? " · Wind " + esc(p.windSpeed) + " " + esc(p.windDirection || "") : ""}</span></div>`).join("")}</div>`
+        : fc.status === "rejected" ? `<p class="small muted">Forecast unavailable right now.</p>` : ""}
+      <div class="btnrow"><a class="btn" href="${nwsPage}" target="_blank" rel="noopener">Full NWS forecast</a></div>`;
+  }
+
   const overlays = {
     padus: { name: "Public & protected land", desc: "USGS PAD-US, nationwide, colored by who manages it", on: true, opacity: 0.5, legend: "pad",
       layer: L.tileLayer(SRC.padusTiles, { pane: "land", opacity: 0.5, maxNativeZoom: 16, maxZoom: 18, attribution: "PAD-US, USGS GAP" }) },
@@ -146,6 +220,10 @@
       layer: L.tileLayer(SRC.hydroTiles, { pane: "lines", opacity: 0.9, maxNativeZoom: 16, maxZoom: 18, attribution: "USGS NHD" }) },
     parking: { name: "Parking & access points", desc: "ODWC OLAP parking and alerts, plus public lots from OpenStreetMap (zoom in to see them)", on: true, legend: "parking", layer: parkingLayer },
     usfs: { name: "Forest Service trailheads & campgrounds", desc: "USFS recreation sites, nationwide", on: false, legend: "usfs", layer: usfsRec },
+    radar: { name: "Weather radar", desc: "Live NEXRAD radar, updates every 5 minutes. Use the loop button to see the last hour.", on: false, opacity: 0.7, group: "Weather", layer: radarLayer },
+    warn: { name: "Weather watches & warnings", desc: "Active National Weather Service alerts (red = warning, yellow/orange = watch, others = advisories)", on: false, opacity: 0.55, group: "Weather", layer: warnLayer },
+    satColor: { name: "Satellite clouds (color)", desc: "GOES-East GeoColor from NASA, about hourly", on: false, opacity: 0.75, group: "Weather", layer: satColor },
+    satIR: { name: "Satellite clouds (infrared)", desc: "GOES-East infrared, every 10 to 15 minutes, works at night", on: false, opacity: 0.6, group: "Weather", layer: satIR },
     plss: { name: "Township & section lines", desc: "BLM PLSS grid, shows at zoom 11 and closer", on: false, opacity: 0.8,
       layer: L.esri.dynamicMapLayer({ url: SRC.plss, layers: [1, 2], opacity: 0.8, minZoom: 11, pane: "lines", attribution: "BLM CadNSDI" }) },
   };
@@ -181,14 +259,15 @@
           <label class="opt"><input type="radio" name="base" value="${k}" ${k === currentBase ? "checked" : ""}>
             <span><span class="name">${esc(b.name)}</span><br><span class="desc">${esc(b.desc)}</span></span></label>`).join("")}
       </div>
-      <div class="group"><div class="label">Overlays</div>
-        ${Object.entries(overlays).map(([k, o]) => `
+      ${[["Land, water & access", (o) => !o.group], ["Weather", (o) => o.group === "Weather"]].map(([label, pick]) => `
+      <div class="group"><div class="label">${label}</div>
+        ${Object.entries(overlays).filter(([, o]) => pick(o)).map(([k, o]) => `
           <label class="opt"><input type="checkbox" data-ov="${k}" ${o.on ? "checked" : ""}>
             <span><span class="name">${esc(o.name)}</span><br><span class="desc">${esc(o.desc)}</span></span></label>
           ${o.on && o.legend ? legendHtml(o.legend) : ""}
           ${o.on && o.opacity != null ? `<div class="slider"><span>Opacity</span><input type="range" min="0.1" max="1" step="0.05" value="${o.opacity}" data-op="${k}" aria-label="${esc(o.name)} opacity"></div>` : ""}
         `).join("")}
-      </div>
+      </div>`).join("")}
       <div class="group"><div class="label">Offline</div>
         <p class="small muted">Saves the base map and public-land shading for the area on screen (and 3 zoom levels closer) so it works without signal.</p>
         <div class="btnrow"><button class="btn primary" id="saveOffline">Save this area for offline</button><button class="btn" id="clearOffline">Clear saved maps</button></div>
@@ -345,9 +424,11 @@
       ${padusCards ? `<h3>Land ownership (PAD-US)</h3>${padusCards}` : ""}
       ${water ? `<h3>Water nearby</h3><div class="card"><div class="title">${water.map(esc).join(", ")}</div><div class="sub">USGS National Hydrography Dataset</div></div>` : ""}
       ${!padus.length && !wma && !olap ? `<h3>Who owns it?</h3><p>Free national data doesn't include private owner names. ${ownerSearch ? `Look it up on the <a href="${ownerSearch}" target="_blank" rel="noopener">${esc(countyName)} assessor's parcel map</a>.` : ""}</p>` : ""}
+      <h3>Weather here</h3><div id="wxBox"><p class="small muted"><span class="spinner"></span> Checking NWS alerts and forecast…</p></div>
       ${failed.length ? `<p class="small muted">Some sources didn't answer (${failed.map(esc).join(", ")}). Results may be incomplete.</p>` : ""}
     `);
     $("#pinHere").addEventListener("click", () => addWaypoint(latlng, title));
+    loadWeather(latlng, seq);
     $("#copyLL").addEventListener("click", async () => { try { await navigator.clipboard.writeText(fmtLL(latlng)); toast("Coordinates copied"); } catch { toast(fmtLL(latlng)); } });
   }
 
@@ -466,6 +547,9 @@
     try { if (navigator.permissions) { const s = await navigator.permissions.query({ name: "geolocation" }); if (s.state === "denied") return; } } catch {}
     startLocate(true);
   })();
+
+  $("#radarPlay").addEventListener("click", () => (loopTimer ? stopLoop() : startLoop()));
+  updateLoopUI();
 
   // ---------- Search ----------
   $("#searchForm").addEventListener("submit", async (e) => {
