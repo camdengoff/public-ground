@@ -371,22 +371,39 @@
   drawWaypoints();
 
   // ---------- Location ----------
-  let watchId = null; let meMarker = null; let meCircle = null; let follow = true;
-  $("#locateBtn").addEventListener("click", () => {
-    if (!("geolocation" in navigator)) return toast("This browser can't share location");
-    if (watchId !== null) { navigator.geolocation.clearWatch(watchId); watchId = null; meMarker?.remove(); meCircle?.remove(); $("#locateBtn").classList.remove("active"); return; }
-    $("#locateBtn").classList.add("active"); follow = true; toast("Finding you…");
+  let watchId = null; let meMarker = null; let meCircle = null; let follow = true; let lastFix = null;
+  function stopLocate() {
+    if (watchId !== null) navigator.geolocation.clearWatch(watchId);
+    watchId = null; meMarker?.remove(); meCircle?.remove(); $("#locateBtn").classList.remove("active");
+  }
+  function startLocate(auto) {
+    if (!("geolocation" in navigator)) { if (!auto) toast("This browser can't share location"); return; }
+    $("#locateBtn").classList.add("active"); follow = true;
+    if (!auto) toast("Finding you…");
     watchId = navigator.geolocation.watchPosition((p) => {
-      const ll = L.latLng(p.coords.latitude, p.coords.longitude);
+      const ll = L.latLng(p.coords.latitude, p.coords.longitude); lastFix = ll;
       if (!meMarker) {
-        meMarker = L.marker(ll, { icon: L.divIcon({ className: "", html: '<div class="me-dot" style="width:18px;height:18px"></div>', iconSize: [18, 18] }), interactive: false }).addTo(map);
-        meCircle = L.circle(ll, { radius: p.coords.accuracy, color: "#1a73e8", weight: 1, fillOpacity: 0.1, interactive: false }).addTo(map);
+        meMarker = L.marker(ll, { icon: L.divIcon({ className: "", html: '<div class="me-dot" style="width:18px;height:18px"></div>', iconSize: [18, 18] }), interactive: false, zIndexOffset: 1000 });
+        meCircle = L.circle(ll, { radius: p.coords.accuracy, color: "#1a73e8", weight: 1, fillOpacity: 0.1, interactive: false });
       } else { meMarker.setLatLng(ll); meCircle.setLatLng(ll).setRadius(p.coords.accuracy); }
-      if (!meMarker._map) { meMarker.addTo(map); meCircle.addTo(map); }
-      if (follow) { map.setView(ll, Math.max(map.getZoom(), 14)); follow = false; }
-    }, (err) => { toast(err.code === 1 ? "Location permission was denied" : "Couldn't get your location"); $("#locateBtn").classList.remove("active"); watchId = null; },
-    { enableHighAccuracy: true, maximumAge: 5000, timeout: 20000 });
+      if (!meMarker._map) { meCircle.addTo(map); meMarker.addTo(map); }
+      if (follow) { map.setView(ll, Math.max(map.getZoom(), 13)); follow = false; }
+    }, (err) => {
+      if (err.code === 1) { stopLocate(); if (!auto) toast("Location is blocked. Allow it in your browser's site settings to see where you are."); }
+      else if (!lastFix) { stopLocate(); if (!auto) toast("Couldn't get your location"); }
+    }, { enableHighAccuracy: true, maximumAge: 5000, timeout: 20000 });
+  }
+  $("#locateBtn").addEventListener("click", () => {
+    if (watchId === null) return startLocate(false);
+    // Already tracking: first tap re-centers on you, a tap while centered turns tracking off.
+    if (lastFix && map.latLngToContainerPoint(lastFix).distanceTo(map.getSize().divideBy(2)) > 30) { map.setView(lastFix, Math.max(map.getZoom(), 13)); return; }
+    stopLocate();
   });
+  // Ask for location as soon as the app opens, unless the person already said no.
+  (async () => {
+    try { if (navigator.permissions) { const s = await navigator.permissions.query({ name: "geolocation" }); if (s.state === "denied") return; } } catch {}
+    startLocate(true);
+  })();
 
   // ---------- Search ----------
   $("#searchForm").addEventListener("submit", async (e) => {
