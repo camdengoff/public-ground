@@ -23,6 +23,9 @@
     plss: "https://gis.blm.gov/arcgis/rest/services/Cadastral/BLM_Natl_PLSS_CadNSDI/MapServer",
     wma: "https://services1.arcgis.com/jRf8jjFwxedITdFe/arcgis/rest/services/Public_WMA_Boundaries/FeatureServer/1",
     olap: "https://services1.arcgis.com/jRf8jjFwxedITdFe/arcgis/rest/services/OLAP_UpdatedLayers_062626_PublicView/FeatureServer/7",
+    olapPoints: "https://services1.arcgis.com/jRf8jjFwxedITdFe/arcgis/rest/services/OLAP_UpdatedLayers_062626_PublicView/FeatureServer/6",
+    usfsRec: "https://apps.fs.usda.gov/arcx/rest/services/EDW/EDW_RecreationOpportunities_01/MapServer/0",
+    overpass: "https://overpass-api.de/api/interpreter",
     county: "https://tigerweb.geo.census.gov/arcgis/rest/services/TIGERweb/State_County/MapServer/1/query",
   };
 
@@ -77,6 +80,61 @@
     onEachFeature: (f, l) => l.bindTooltip("OLAP: " + esc(f.properties.WIACAT), { sticky: true, className: "measure-label" }),
   });
 
+  // ---------- Parking & access points ----------
+  const pinIcon = (cls, txt) => L.divIcon({ className: "", html: `<div class="poi ${cls}">${txt}</div>`, iconSize: [22, 22], iconAnchor: [11, 11] });
+  const clean = (v) => (v && String(v).trim() && String(v).trim() !== "Null" ? String(v).trim() : "");
+  const odwcPoints = L.esri.featureLayer({
+    url: SRC.olapPoints, minZoom: 9,
+    pointToLayer: (f, ll) => {
+      const a = f.properties; const closed = a.OpenToPublic === "No";
+      return L.marker(ll, { icon: a.PointType === "Alert" ? pinIcon("alert", "!") : pinIcon(closed ? "closed" : "odwc", "P"), title: a.PointType === "Alert" ? "OLAP alert" : "OLAP parking" });
+    },
+    onEachFeature: (f, l) => {
+      const a = f.properties; const alert = a.PointType === "Alert";
+      l.bindPopup(`<b>${alert ? "OLAP alert" : "OLAP parking"}</b>${a.OpenToPublic === "No" ? ' <span class="chip bad">Closed</span>' : ""}
+        ${clean(a.Comments) ? "<br>" + esc(a.Comments) : ""}${clean(a.Description) ? "<br>" + esc(a.Description) : ""}${clean(a.DatesOpen) ? "<br>Open: " + esc(a.DatesOpen) : ""}
+        <br><span class="small muted">ODWC, official</span>`);
+    },
+  });
+  const osmParking = L.layerGroup();
+  const osmSeen = new Set(); const osmDone = new Set(); let osmTimer = null;
+  async function loadOsmParking() {
+    if (!map.hasLayer(parkingLayer) || map.getZoom() < 12) return;
+    // Fetch in 0.1-degree cells so panning around doesn't re-download the same area.
+    const b = map.getBounds(); const cells = [];
+    for (let y = Math.floor(b.getSouth() * 10); y <= Math.floor(b.getNorth() * 10); y++)
+      for (let x = Math.floor(b.getWest() * 10); x <= Math.floor(b.getEast() * 10); x++) if (!osmDone.has(x + "," + y)) cells.push([x, y]);
+    if (!cells.length || cells.length > 30) return;
+    const s = Math.min(...cells.map((c) => c[1])) / 10, w = Math.min(...cells.map((c) => c[0])) / 10;
+    const n = (Math.max(...cells.map((c) => c[1])) + 1) / 10, e = (Math.max(...cells.map((c) => c[0])) + 1) / 10;
+    const q = `[out:json][timeout:25];nwr["amenity"="parking"]["access"!~"^(private|no|customers|permit)$"](${s},${w},${n},${e});out center tags;`;
+    try {
+      const r = await fetch(SRC.overpass, { method: "POST", body: "data=" + encodeURIComponent(q) });
+      if (!r.ok) throw new Error(r.status);
+      const j = await r.json();
+      cells.forEach(([x, y]) => osmDone.add(x + "," + y));
+      j.elements.forEach((el) => {
+        const id = el.type + el.id; if (osmSeen.has(id)) return; osmSeen.add(id);
+        const lat = el.lat ?? el.center?.lat, lon = el.lon ?? el.center?.lon; if (lat == null) return;
+        const t = el.tags || {};
+        const bits = [t.name, t.access && "Access: " + t.access, t.fee && "Fee: " + t.fee, t.surface && "Surface: " + t.surface, t.capacity && "Spaces: " + t.capacity].filter(Boolean);
+        L.marker([lat, lon], { icon: pinIcon("osm", "P"), title: t.name || "Parking" }).bindPopup(
+          `<b>${esc(t.name || "Parking")}</b>${bits.slice(t.name ? 1 : 0).map((x) => "<br>" + esc(x)).join("")}<br><span class="small muted">OpenStreetMap, community-mapped</span>`).addTo(osmParking);
+      });
+    } catch { /* Overpass is busy or offline; try again on the next move. */ }
+  }
+  map.on("moveend", () => { clearTimeout(osmTimer); osmTimer = setTimeout(loadOsmParking, 600); });
+  const parkingLayer = L.layerGroup([odwcPoints, osmParking]);
+  parkingLayer.on("add", () => setTimeout(loadOsmParking, 300));
+  const usfsRec = L.esri.featureLayer({
+    url: SRC.usfsRec, minZoom: 9, where: "markeractivitygroup <> 'Forest Service Shield'",
+    fields: ["objectid", "recareaname", "markeractivity", "markeractivitygroup", "recareaurl", "feedescription", "operational_hours", "openstatus"],
+    pointToLayer: (f, ll) => L.marker(ll, { icon: pinIcon("usfs", /camp/i.test(f.properties.markeractivitygroup) ? "▲" : "●"), title: f.properties.recareaname }),
+    onEachFeature: (f, l) => { const a = f.properties;
+      l.bindPopup(`<b>${esc(a.recareaname)}</b><br>${esc(a.markeractivity)}${clean(a.operational_hours) ? "<br>" + esc(a.operational_hours) : ""}
+        ${/^https:\/\//.test(a.recareaurl || "") ? `<br><a href="${esc(a.recareaurl)}" target="_blank" rel="noopener">Forest Service page</a>` : ""}<br><span class="small muted">U.S. Forest Service</span>`); },
+  });
+
   const overlays = {
     padus: { name: "Public & protected land", desc: "USGS PAD-US, nationwide, colored by who manages it", on: true, opacity: 0.5, legend: "pad",
       layer: L.tileLayer(SRC.padusTiles, { pane: "land", opacity: 0.5, maxNativeZoom: 16, maxZoom: 18, attribution: "PAD-US, USGS GAP" }) },
@@ -86,6 +144,8 @@
     olap: { name: "Oklahoma walk-in areas (OLAP)", desc: "Private land leased for public hunting and fishing. Land Access Permit required.", on: true, legend: "olap", layer: olapLayer },
     water: { name: "Rivers, streams & lakes", desc: "USGS National Hydrography Dataset", on: true, opacity: 0.9,
       layer: L.tileLayer(SRC.hydroTiles, { pane: "lines", opacity: 0.9, maxNativeZoom: 16, maxZoom: 18, attribution: "USGS NHD" }) },
+    parking: { name: "Parking & access points", desc: "ODWC OLAP parking and alerts, plus public lots from OpenStreetMap (zoom in to see them)", on: true, legend: "parking", layer: parkingLayer },
+    usfs: { name: "Forest Service trailheads & campgrounds", desc: "USFS recreation sites, nationwide", on: false, legend: "usfs", layer: usfsRec },
     plss: { name: "Township & section lines", desc: "BLM PLSS grid, shows at zoom 11 and closer", on: false, opacity: 0.8,
       layer: L.esri.dynamicMapLayer({ url: SRC.plss, layers: [1, 2], opacity: 0.8, minZoom: 11, pane: "lines", attribution: "BLM CadNSDI" }) },
   };
@@ -110,6 +170,8 @@
     const legendHtml = (kind) => {
       if (kind === "pad") return `<div class="legend">${PAD_LEGEND.map(([n, d]) => `<span><img alt="" src="data:image/png;base64,${d}">${esc(n)}</span>`).join("")}</div>`;
       if (kind === "olap") return `<div class="legend">${Object.entries(OLAP_COLORS).map(([n, c]) => `<span><i style="background:${c}"></i>${esc(n.replace("Walk-In ", ""))}</span>`).join("")}</div>`;
+      if (kind === "parking") return `<div class="legend"><span><i class="poi odwc">P</i>OLAP parking</span><span><i class="poi alert">!</i>OLAP alert</span><span><i class="poi osm">P</i>Public lot (OSM)</span><span><i class="poi closed">P</i>Closed</span></div>`;
+      if (kind === "usfs") return `<div class="legend"><span><i class="poi usfs">●</i>Trailhead / day use</span><span><i class="poi usfs">▲</i>Campground</span></div>`;
       if (kind === "wma") return `<div class="legend"><span><i style="border:2px dashed #ad1457"></i>WMA boundary</span></div>`;
       return "";
     };

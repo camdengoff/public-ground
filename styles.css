@@ -150,3 +150,11 @@ table.fees td.n, table.fees th.n { text-align: right; white-space: nowrap; }
 .wp-icon { background: var(--bad); border: 2px solid #fff; border-radius: 50% 50% 50% 0; transform: rotate(-45deg); box-shadow: 0 1px 4px rgba(0,0,0,.4); }
 .me-dot { background: #1a73e8; border: 3px solid #fff; border-radius: 50%; box-shadow: 0 0 0 2px rgba(26,115,232,.35); }
 .measure-label { background: var(--paper); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 1px 6px; font-weight: 600; white-space: nowrap; }
+.poi { width: 22px; height: 22px; border-radius: 5px; display: grid; place-items: center; font: 800 12px/1 var(--font); color: #fff; border: 2px solid #fff; box-shadow: 0 1px 4px rgba(0,0,0,.45); }
+.legend i.poi { width: 16px; height: 16px; font-size: 9px; border-width: 1px; font-style: normal; }
+.poi.odwc { background: #1565c0; }
+.poi.osm { background: #546e7a; }
+.poi.closed { background: #9e9e9e; text-decoration: line-through; }
+.poi.alert { background: #e65100; border-radius: 50%; }
+.poi.usfs { background: #2e7d32; border-radius: 50%; font-size: 10px; }
+.leaflet-popup-content { font: 13px/1.4 var(--font); }
