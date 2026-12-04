@@ -166,3 +166,4 @@ table.fees td.n, table.fees th.n { text-align: right; white-space: nowrap; }
 .poi.olap { background: #5e35b1; }
 .poi.entry { background: #ad1457; }
 .poi.ramp { background: #00838f; font-size: 11px; }
+.poi.range { background: #4e342e; font-size: 13px; }

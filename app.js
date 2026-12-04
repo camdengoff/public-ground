@@ -110,6 +110,26 @@
           <br><span class="small muted">ODWC</span>`); },
     }),
   ]);
+  const rangeYes = (v) => /^yes$/i.test(clean(v));
+  const rangesLayer = L.esri.featureLayer({
+    url: `${SRC.wilma}/3`, useCors: false,
+    pointToLayer: (f, ll) => L.marker(ll, { icon: pinIcon(rangeYes(f.properties.OPENTOPUBL) ? "range" : "closed", "◎"), title: f.properties.RANGENAME || "Shooting range" }),
+    onEachFeature: (f, l) => { const a = f.properties;
+      const types = [["Rifle", a.RIFLE], ["Handgun", a.HANDGUN], ["Shotgun", a.SHOTGUN], ["Skeet/clays", a.SKEETCLAYT], ["Archery", a.ARCHERY]].filter(([, v]) => rangeYes(v)).map(([n]) => n);
+      const facts = [
+        a.RANGELENGT > 0 && `Longest lane: ${a.RANGELENGT} yards`,
+        a.NUMBERSTAL > 0 && `${a.NUMBERSTAL} shooting stations`,
+        rangeYes(a.COVER) && "Covered benches",
+        rangeYes(a.PARKING) && "Parking on site",
+        rangeYes(a.INSTRUCTIO) && "Instruction offered",
+        clean(a.OPENHOURS) && "Hours: " + clean(a.OPENHOURS),
+      ].filter(Boolean);
+      l.bindPopup(`<b>${esc(clean(a.RANGENAME) || "Shooting range")}</b>${rangeYes(a.OPENTOPUBL) ? "" : ' <span class="chip bad">Not public</span>'}<br>${esc(a.WMANAME)}
+        ${types.length ? `<br><b>${esc(types.join(" · "))}</b>` : ""}${facts.map((x) => "<br>" + esc(x)).join("")}
+        ${clean(a.COMMENTS) ? "<br>" + esc(a.COMMENTS) : ""}
+        <br><span class="small">${esc(/must have/i.test(a.FEES || "") ? "Requires a valid Oklahoma hunting or combination license (unless exempt)" : clean(a.FEES) && clean(a.FEES) !== "NA" ? clean(a.FEES) : "No fee listed")}</span>
+        <br><span class="small muted">ODWC</span>`); },
+  });
   const usfsRec = L.esri.featureLayer({
     url: SRC.usfsRec, minZoom: 9, where: "markeractivitygroup <> 'Forest Service Shield'",
     fields: ["objectid", "recareaname", "markeractivity", "markeractivitygroup", "recareaurl", "feedescription", "operational_hours", "openstatus"],
@@ -203,6 +223,7 @@
     water: { name: "Rivers, streams & lakes", desc: "USGS National Hydrography Dataset", on: true, opacity: 0.9,
       layer: L.tileLayer(SRC.hydroTiles, { pane: "lines", opacity: 0.9, maxNativeZoom: 16, maxZoom: 18, attribution: "USGS NHD" }) },
     access: { name: "Oklahoma parking, entrances & boat ramps", desc: "Official ODWC points for WMAs and OLAP walk-in areas. Zoom in to see them.", on: true, legend: "access", layer: accessLayer },
+    ranges: { name: "Oklahoma public shooting ranges", desc: "22 ODWC ranges on WMAs. Tap one for range types, lane length and license rules.", on: true, legend: "ranges", layer: rangesLayer },
     usfs: { name: "Forest Service trailheads & campgrounds", desc: "USFS recreation sites, nationwide", on: false, legend: "usfs", layer: usfsRec },
     radar: { name: "Weather radar", desc: "Live NEXRAD radar, updates every 5 minutes. Use the loop button to see the last hour.", on: false, opacity: 0.7, group: "Weather", layer: radarLayer },
     warn: { name: "Weather watches & warnings", desc: "Active National Weather Service alerts (red = warning, yellow/orange = watch, others = advisories)", on: false, opacity: 0.55, group: "Weather", layer: warnLayer },
@@ -233,6 +254,7 @@
       if (kind === "pad") return `<div class="legend">${PAD_LEGEND.map(([n, d]) => `<span><img alt="" src="data:image/png;base64,${d}">${esc(n)}</span>`).join("")}</div>`;
       if (kind === "olap") return `<div class="legend">${Object.entries(OLAP_COLORS).map(([n, c]) => `<span><i style="background:${c}"></i>${esc(n.replace("Walk-In ", ""))}</span>`).join("")}</div>`;
       if (kind === "access") return `<div class="legend"><span><i class="poi odwc">P</i>WMA parking</span><span><i class="poi olap">P</i>OLAP parking</span><span><i class="poi entry">E</i>WMA entrance</span><span><i class="poi ramp">⛵</i>Boat ramp</span><span><i class="poi alert">!</i>OLAP alert</span><span><i class="poi closed">P</i>Closed / not public</span></div>`;
+      if (kind === "ranges") return `<div class="legend"><span><i class="poi range">◎</i>Public range</span><span><i class="poi closed">◎</i>Not public</span></div>`;
       if (kind === "usfs") return `<div class="legend"><span><i class="poi usfs">●</i>Trailhead / day use</span><span><i class="poi usfs">▲</i>Campground</span></div>`;
       if (kind === "wma") return `<div class="legend"><span><i style="border:2px dashed #ad1457"></i>WMA boundary</span></div>`;
       return "";
