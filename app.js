@@ -83,6 +83,8 @@
 
   // ---------- Oklahoma parcels (owner lookup) ----------
   const PARCEL_LAYER = "ogi_wms:current_statewide_parcels";
+  // Lines only: OKMaps' default style prints owner names on the map, which we only show on tap.
+  const PARCEL_SLD = `<?xml version="1.0"?><StyledLayerDescriptor version="1.0.0" xmlns="http://www.opengis.net/sld"><NamedLayer><Name>${PARCEL_LAYER}</Name><UserStyle><FeatureTypeStyle><Rule><LineSymbolizer><Stroke><CssParameter name="stroke">#9900ff</CssParameter><CssParameter name="stroke-width">1.5</CssParameter></Stroke></LineSymbolizer></Rule></FeatureTypeStyle></UserStyle></NamedLayer></StyledLayerDescriptor>`;
   function parcelInfoUrl(lat, lng, fmt) {
     const d = 0.0005;
     const p = new URLSearchParams({ SERVICE: "WMS", VERSION: "1.1.1", REQUEST: "GetFeatureInfo", LAYERS: PARCEL_LAYER, QUERY_LAYERS: PARCEL_LAYER, STYLES: "",
@@ -250,7 +252,7 @@
     satColor: { name: "Satellite clouds (color)", desc: "GOES-East GeoColor from NASA, about hourly", on: false, opacity: 0.75, group: "Weather", layer: satColor },
     satIR: { name: "Satellite clouds (infrared)", desc: "GOES-East infrared, every 10 to 15 minutes, works at night", on: false, opacity: 0.6, group: "Weather", layer: satIR },
     parcels: { name: "Property lines & owners (Oklahoma)", desc: "County tax parcels for all 77 counties, from OKMaps. Lines show at zoom 13 and closer. Tap a parcel for the owner.", on: true, opacity: 0.8, legend: "parcels",
-      layer: L.tileLayer.wms(SRC.parcelsWms, { layers: PARCEL_LAYER, format: "image/png", transparent: true, minZoom: 13, maxZoom: 18, opacity: 0.8, pane: "lines", attribution: "Parcels: county assessors via OKMaps / Property Records Preservation" }) },
+      layer: L.tileLayer.wms(SRC.parcelsWms, { layers: PARCEL_LAYER, SLD_BODY: PARCEL_SLD, format: "image/png", transparent: true, minZoom: 13, maxZoom: 18, opacity: 0.8, pane: "lines", attribution: "Parcels: county assessors via OKMaps / Property Records Preservation" }) },
     plss: { name: "Township & section lines", desc: "BLM PLSS grid, shows at zoom 11 and closer", on: false, opacity: 0.8,
       layer: L.esri.dynamicMapLayer({ url: SRC.plss, layers: [1, 2], opacity: 0.8, minZoom: 11, pane: "lines", attribution: "BLM CadNSDI" }) },
   };
