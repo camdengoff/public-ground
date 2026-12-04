@@ -23,6 +23,8 @@
     plss: "https://gis.blm.gov/arcgis/rest/services/Cadastral/BLM_Natl_PLSS_CadNSDI/MapServer",
     wma: "https://services1.arcgis.com/jRf8jjFwxedITdFe/arcgis/rest/services/Public_WMA_Boundaries/FeatureServer/1",
     olap: "https://services1.arcgis.com/jRf8jjFwxedITdFe/arcgis/rest/services/OLAP_UpdatedLayers_062626_PublicView/FeatureServer/7",
+    wilma: "https://www.wildlifedepartment.com/server/rest/services/PublicWILMA/WILMAFeatures/MapServer",
+    olapPoints: "https://services1.arcgis.com/jRf8jjFwxedITdFe/arcgis/rest/services/OLAP_UpdatedLayers_062626_PublicView/FeatureServer/6",
     usfsRec: "https://apps.fs.usda.gov/arcx/rest/services/EDW/EDW_RecreationOpportunities_01/MapServer/0",
     county: "https://tigerweb.geo.census.gov/arcgis/rest/services/TIGERweb/State_County/MapServer/1/query",
   };
@@ -81,6 +83,33 @@
   // ---------- Recreation points ----------
   const pinIcon = (cls, txt) => L.divIcon({ className: "", html: `<div class="poi ${cls}">${txt}</div>`, iconSize: [22, 22], iconAnchor: [11, 11] });
   const clean = (v) => (v && String(v).trim() && String(v).trim() !== "Null" ? String(v).trim() : "");
+  // Official ODWC access points: WMA parking, entrances and boat ramps (WILMA) plus OLAP walk-in parking.
+  const yes = (v) => !/^no$/i.test(clean(v));
+  const wilmaLayer = (id, make) => L.esri.featureLayer({ url: `${SRC.wilma}/${id}`, minZoom: 10, useCors: false, pointToLayer: make.marker, onEachFeature: (f, l) => l.bindPopup(make.popup(f.properties)) });
+  const accessLayer = L.layerGroup([
+    wilmaLayer(2, {
+      marker: (f, ll) => L.marker(ll, { icon: pinIcon(yes(f.properties.OPENTOPUBL) ? "odwc" : "closed", "P"), title: "WMA parking" }),
+      popup: (a) => `<b>${esc(clean(a.DESCRIPTIO) || "WMA parking")}</b>${yes(a.OPENTOPUBL) ? "" : ' <span class="chip bad">Not public</span>'}<br>${esc(a.WMANAME)}
+        ${clean(a.OPENHOURS) ? "<br>Hours: " + esc(a.OPENHOURS) : ""}${clean(a.COMMENTS) ? "<br>" + esc(a.COMMENTS) : ""}<br><span class="small muted">ODWC</span>`,
+    }),
+    wilmaLayer(1, {
+      marker: (f, ll) => L.marker(ll, { icon: pinIcon(yes(f.properties.OPENTOPUBL) ? "entry" : "closed", "E"), title: "WMA entrance" }),
+      popup: (a) => `<b>WMA entrance</b>${yes(a.OPENTOPUBL) ? "" : ' <span class="chip bad">Not public</span>'}<br>${esc(a.WMANAME)}<br><span class="small muted">ODWC</span>`,
+    }),
+    wilmaLayer(5, {
+      marker: (f, ll) => L.marker(ll, { icon: pinIcon("ramp", "⛵"), title: f.properties.RAMPNAME || "Boat ramp" }),
+      popup: (a) => `<b>${esc(clean(a.RAMPNAME) || "Boat ramp")}</b><br>${esc(a.WMANAME)}${clean(a.COMMENTS) ? "<br>" + esc(a.COMMENTS) : ""}<br><span class="small muted">ODWC</span>`,
+    }),
+    L.esri.featureLayer({
+      url: SRC.olapPoints, minZoom: 10,
+      pointToLayer: (f, ll) => { const a = f.properties; const alert = a.PointType === "Alert";
+        return L.marker(ll, { icon: alert ? pinIcon("alert", "!") : pinIcon(a.OpenToPublic === "No" ? "closed" : "olap", "P"), title: alert ? "OLAP alert" : "OLAP parking" }); },
+      onEachFeature: (f, l) => { const a = f.properties; const alert = a.PointType === "Alert";
+        l.bindPopup(`<b>${alert ? "OLAP alert" : "OLAP walk-in parking"}</b>${a.OpenToPublic === "No" ? ' <span class="chip bad">Closed</span>' : ""}
+          ${clean(a.Comments) ? "<br>" + esc(a.Comments) : ""}${clean(a.Description) ? "<br>" + esc(a.Description) : ""}${clean(a.DatesOpen) ? "<br>Open: " + esc(a.DatesOpen) : ""}
+          <br><span class="small muted">ODWC</span>`); },
+    }),
+  ]);
   const usfsRec = L.esri.featureLayer({
     url: SRC.usfsRec, minZoom: 9, where: "markeractivitygroup <> 'Forest Service Shield'",
     fields: ["objectid", "recareaname", "markeractivity", "markeractivitygroup", "recareaurl", "feedescription", "operational_hours", "openstatus"],
@@ -173,6 +202,7 @@
     olap: { name: "Oklahoma walk-in areas (OLAP)", desc: "Private land leased for public hunting and fishing. Land Access Permit required.", on: true, legend: "olap", layer: olapLayer },
     water: { name: "Rivers, streams & lakes", desc: "USGS National Hydrography Dataset", on: true, opacity: 0.9,
       layer: L.tileLayer(SRC.hydroTiles, { pane: "lines", opacity: 0.9, maxNativeZoom: 16, maxZoom: 18, attribution: "USGS NHD" }) },
+    access: { name: "Oklahoma parking, entrances & boat ramps", desc: "Official ODWC points for WMAs and OLAP walk-in areas. Zoom in to see them.", on: true, legend: "access", layer: accessLayer },
     usfs: { name: "Forest Service trailheads & campgrounds", desc: "USFS recreation sites, nationwide", on: false, legend: "usfs", layer: usfsRec },
     radar: { name: "Weather radar", desc: "Live NEXRAD radar, updates every 5 minutes. Use the loop button to see the last hour.", on: false, opacity: 0.7, group: "Weather", layer: radarLayer },
     warn: { name: "Weather watches & warnings", desc: "Active National Weather Service alerts (red = warning, yellow/orange = watch, others = advisories)", on: false, opacity: 0.55, group: "Weather", layer: warnLayer },
@@ -202,6 +232,7 @@
     const legendHtml = (kind) => {
       if (kind === "pad") return `<div class="legend">${PAD_LEGEND.map(([n, d]) => `<span><img alt="" src="data:image/png;base64,${d}">${esc(n)}</span>`).join("")}</div>`;
       if (kind === "olap") return `<div class="legend">${Object.entries(OLAP_COLORS).map(([n, c]) => `<span><i style="background:${c}"></i>${esc(n.replace("Walk-In ", ""))}</span>`).join("")}</div>`;
+      if (kind === "access") return `<div class="legend"><span><i class="poi odwc">P</i>WMA parking</span><span><i class="poi olap">P</i>OLAP parking</span><span><i class="poi entry">E</i>WMA entrance</span><span><i class="poi ramp">⛵</i>Boat ramp</span><span><i class="poi alert">!</i>OLAP alert</span><span><i class="poi closed">P</i>Closed / not public</span></div>`;
       if (kind === "usfs") return `<div class="legend"><span><i class="poi usfs">●</i>Trailhead / day use</span><span><i class="poi usfs">▲</i>Campground</span></div>`;
       if (kind === "wma") return `<div class="legend"><span><i style="border:2px dashed #ad1457"></i>WMA boundary</span></div>`;
       return "";

@@ -163,3 +163,6 @@ table.fees td.n, table.fees th.n { text-align: right; white-space: nowrap; }
   display: flex; align-items: center; gap: 8px; font-size: 13px; font-variant-numeric: tabular-nums; }
 .fc { display: grid; gap: 1px; padding: 6px 0; border-bottom: 1px solid var(--line); font-size: 13px; }
 .fc:last-child { border-bottom: 0; }
+.poi.olap { background: #5e35b1; }
+.poi.entry { background: #ad1457; }
+.poi.ramp { background: #00838f; font-size: 11px; }
