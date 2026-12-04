@@ -26,6 +26,7 @@
     wilma: "https://www.wildlifedepartment.com/server/rest/services/PublicWILMA/WILMAFeatures/MapServer",
     olapPoints: "https://services1.arcgis.com/jRf8jjFwxedITdFe/arcgis/rest/services/OLAP_UpdatedLayers_062626_PublicView/FeatureServer/6",
     usfsRec: "https://apps.fs.usda.gov/arcx/rest/services/EDW/EDW_RecreationOpportunities_01/MapServer/0",
+    parcelsWms: "https://ogidev.okmaps.org/geoserver/wms",
     county: "https://tigerweb.geo.census.gov/arcgis/rest/services/TIGERweb/State_County/MapServer/1/query",
   };
 
@@ -79,6 +80,25 @@
     style: (f) => { const c = OLAP_COLORS[f.properties.WIACAT] || "#455a64"; return { color: c, weight: 2, fillColor: c, fillOpacity: 0.28 }; },
     onEachFeature: (f, l) => l.bindTooltip("OLAP: " + esc(f.properties.WIACAT), { sticky: true, className: "measure-label" }),
   });
+
+  // ---------- Oklahoma parcels (owner lookup) ----------
+  const PARCEL_LAYER = "ogi_wms:current_statewide_parcels";
+  function parcelInfoUrl(lat, lng, fmt) {
+    const d = 0.0005;
+    const p = new URLSearchParams({ SERVICE: "WMS", VERSION: "1.1.1", REQUEST: "GetFeatureInfo", LAYERS: PARCEL_LAYER, QUERY_LAYERS: PARCEL_LAYER, STYLES: "",
+      SRS: "EPSG:4326", BBOX: `${lng - d},${lat - d},${lng + d},${lat + d}`, WIDTH: 11, HEIGHT: 11, X: 5, Y: 5, INFO_FORMAT: fmt, FEATURE_COUNT: 1 });
+    return `${SRC.parcelsWms}?${p}`;
+  }
+  // OKMaps doesn't allow other websites to read parcel data directly, so the Mac launcher
+  // (server.py) relays the lookup. Elsewhere the panel links to the official record instead.
+  async function fetchParcel(lat, lng) {
+    if (lat < 33.6 || lat > 37.1 || lng < -103.1 || lng > -94.4) return null;
+    const tries = [];
+    if (/^https?:$/.test(location.protocol)) tries.push(() => getJSON(new URL(`api/parcel?lat=${lat}&lon=${lng}`, location.href).href, {}, 10000));
+    tries.push(() => getJSON(parcelInfoUrl(lat, lng, "application/json"), {}, 8000));
+    for (const t of tries) { try { const j = await t(); if (j && Array.isArray(j.features)) return j; } catch {} }
+    throw new Error("parcel lookup unavailable");
+  }
 
   // ---------- Recreation points ----------
   const pinIcon = (cls, txt) => L.divIcon({ className: "", html: `<div class="poi ${cls}">${txt}</div>`, iconSize: [22, 22], iconAnchor: [11, 11] });
@@ -229,6 +249,8 @@
     warn: { name: "Weather watches & warnings", desc: "Active National Weather Service alerts (red = warning, yellow/orange = watch, others = advisories)", on: false, opacity: 0.55, group: "Weather", layer: warnLayer },
     satColor: { name: "Satellite clouds (color)", desc: "GOES-East GeoColor from NASA, about hourly", on: false, opacity: 0.75, group: "Weather", layer: satColor },
     satIR: { name: "Satellite clouds (infrared)", desc: "GOES-East infrared, every 10 to 15 minutes, works at night", on: false, opacity: 0.6, group: "Weather", layer: satIR },
+    parcels: { name: "Property lines & owners (Oklahoma)", desc: "County tax parcels for all 77 counties, from OKMaps. Lines show at zoom 13 and closer. Tap a parcel for the owner.", on: true, opacity: 0.8, legend: "parcels",
+      layer: L.tileLayer.wms(SRC.parcelsWms, { layers: PARCEL_LAYER, format: "image/png", transparent: true, minZoom: 13, maxZoom: 18, opacity: 0.8, pane: "lines", attribution: "Parcels: county assessors via OKMaps / Property Records Preservation" }) },
     plss: { name: "Township & section lines", desc: "BLM PLSS grid, shows at zoom 11 and closer", on: false, opacity: 0.8,
       layer: L.esri.dynamicMapLayer({ url: SRC.plss, layers: [1, 2], opacity: 0.8, minZoom: 11, pane: "lines", attribution: "BLM CadNSDI" }) },
   };
@@ -255,6 +277,7 @@
       if (kind === "olap") return `<div class="legend">${Object.entries(OLAP_COLORS).map(([n, c]) => `<span><i style="background:${c}"></i>${esc(n.replace("Walk-In ", ""))}</span>`).join("")}</div>`;
       if (kind === "access") return `<div class="legend"><span><i class="poi odwc">P</i>WMA parking</span><span><i class="poi olap">P</i>OLAP parking</span><span><i class="poi entry">E</i>WMA entrance</span><span><i class="poi ramp">⛵</i>Boat ramp</span><span><i class="poi alert">!</i>OLAP alert</span><span><i class="poi closed">P</i>Closed / not public</span></div>`;
       if (kind === "ranges") return `<div class="legend"><span><i class="poi range">◎</i>Public range</span><span><i class="poi closed">◎</i>Not public</span></div>`;
+      if (kind === "parcels") return `<div class="legend"><span><i style="border:2px solid #9900ff"></i>Parcel line</span><span><i style="background:transparent"></i>Unshaded land = private</span></div>`;
       if (kind === "usfs") return `<div class="legend"><span><i class="poi usfs">●</i>Trailhead / day use</span><span><i class="poi usfs">▲</i>Campground</span></div>`;
       if (kind === "wma") return `<div class="legend"><span><i style="border:2px dashed #ad1457"></i>WMA boundary</span></div>`;
       return "";
@@ -341,6 +364,7 @@
       wma: getJSON(SRC.wma + "/query", pointQuery(lng, lat, { returnGeometry: true, geometryPrecision: 5, maxAllowableOffset: offset })),
       olap: getJSON(SRC.olap + "/query", pointQuery(lng, lat, { returnGeometry: true, geometryPrecision: 5 })),
       county: getJSON(SRC.county, pointQuery(lng, lat, { outFields: "NAME,BASENAME,STATE" })),
+      parcel: fetchParcel(lat, lng),
       water: getJSON(SRC.nhd + "/identify", {
         f: "json", geometry: `${lng},${lat}`, geometryType: "esriGeometryPoint", sr: 4326, layers: "all:6,12",
         tolerance: 6, mapExtent: `${b.getWest()},${b.getSouth()},${b.getEast()},${b.getNorth()}`, imageDisplay: `${size.x},${size.y},96`, returnGeometry: false,
@@ -372,6 +396,9 @@
     const plssLabels = tw ? ["T" + tw.replace(/\s+/, " R") + (sec ? " Sec " + sec : "")] : [];
 
     // Highlight the most specific boundary
+    const parcelF = res.parcel?.features?.[0] || null;
+    const parcel = parcelF?.properties || null;
+    const parcelLookupFailed = failed.includes("parcel");
     const hl = olapF || wmaF || padus[0];
     if (hl?.geometry?.rings) highlight.addData({ type: "Feature", geometry: { type: "Polygon", coordinates: hl.geometry.rings } });
 
@@ -383,7 +410,9 @@
     else if (wma) { title = wma.WMANAME || wma.SHORTNAME; subtitle = `${(wma.OWNERSHIP || "").trim() || "ODWC"} · ${fmtAcres(wma.ACRES)}`; chip = `<span class="chip info">${esc(wma.WMATYPE)}</span>`; }
     else if (padus[0]) { const a = padus[0].attributes; title = a.Unit_Nm || a.Loc_Nm || "Public land"; subtitle = R.MANAGERS[a.Mang_Name] || a.Mang_Name;
       const acc = R.ACCESS[a.Pub_Access]; if (acc) chip = `<span class="chip ${acc.cls}">${acc.label}</span>`; }
+    else if (parcel?.owner) { title = "Private land"; subtitle = "Owner: " + parcel.owner; chip = `<span class="chip bad">Permission needed</span>`; }
     else { title = "Private or unmapped land"; subtitle = "No public land found at this spot"; chip = `<span class="chip bad">Permission needed</span>`; }
+    if (!hl && parcelF?.geometry) highlight.addData(parcelF);
 
     const padusCards = padus.slice(0, 3).map((f) => {
       const a = f.attributes; const acc = R.ACCESS[a.Pub_Access];
@@ -429,9 +458,20 @@
       ${olapCard || wmaCard ? `<h3>Area details</h3>${olapCard}${wmaCard}` : ""}
       ${padusCards ? `<h3>Land ownership (PAD-US)</h3>${padusCards}` : ""}
       ${water ? `<h3>Water nearby</h3><div class="card"><div class="title">${water.map(esc).join(", ")}</div><div class="sub">USGS National Hydrography Dataset</div></div>` : ""}
-      ${!padus.length && !wma && !olap ? `<h3>Who owns it?</h3><p>Free national data doesn't include private owner names. ${ownerSearch ? `Look it up on the <a href="${ownerSearch}" target="_blank" rel="noopener">${esc(countyName)} assessor's parcel map</a>.` : ""}</p>` : ""}
+      ${parcel ? `<h3>Property record</h3><div class="card"><div class="title">${esc(parcel.owner || "Owner not listed")}</div>
+        <dl class="kv">
+          <dt>County</dt><dd>${esc(parcel.county)}</dd>
+          ${parcel.acres ? `<dt>Size</dt><dd>${esc(Number(parcel.acres).toLocaleString())} acres</dd>` : ""}
+          ${parcel.trs ? `<dt>Twp-Rng-Sec</dt><dd>${esc(parcel.trs)}</dd>` : ""}
+          ${parcel.parcelid ? `<dt>Parcel ID</dt><dd>${esc(parcel.parcelid)}</dd>` : ""}
+          ${parcel.dataupdate ? `<dt>Record date</dt><dd>${esc(new Date(parcel.dataupdate).toLocaleDateString())}</dd>` : ""}
+        </dl>
+        ${/^https:\/\//.test(parcel.iproplogiclink || "") ? `<div class="btnrow"><a class="btn" href="${esc(parcel.iproplogiclink)}" target="_blank" rel="noopener">County record</a></div>` : ""}
+        <div class="sub small" style="margin-top:6px">From county tax rolls via OKMaps. Owner names can be out of date.</div></div>`
+      : parcelLookupFailed ? `<h3>Who owns it?</h3><p class="small">Owner lookup works when the app runs from your Mac's launcher. Here you can <a href="${esc(parcelInfoUrl(lat, lng, "text/html"))}" target="_blank" rel="noopener">open the official parcel record</a>.</p>`
+      : !padus.length && !wma && !olap && ownerSearch ? `<h3>Who owns it?</h3><p>Owner names are only available in Oklahoma. Try the <a href="${ownerSearch}" target="_blank" rel="noopener">${esc(countyName)} assessor's map</a>.</p>` : ""}
       <h3>Weather here</h3><div id="wxBox"><p class="small muted"><span class="spinner"></span> Checking NWS alerts and forecast…</p></div>
-      ${failed.length ? `<p class="small muted">Some sources didn't answer (${failed.map(esc).join(", ")}). Results may be incomplete.</p>` : ""}
+      ${failed.filter((f) => f !== "parcel").length ? `<p class="small muted">Some sources didn't answer (${failed.filter((f) => f !== "parcel").map(esc).join(", ")}). Results may be incomplete.</p>` : ""}
     `);
     $("#pinHere").addEventListener("click", () => addWaypoint(latlng, title));
     loadWeather(latlng, seq);

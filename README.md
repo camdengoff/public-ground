@@ -7,7 +7,7 @@ A free, personal public-land map for hunting and fishing. Runs in any modern bro
 2. Double-click `start.command`. The first time, macOS may block it: right-click it, choose **Open**, then **Open** again.
 3. Your browser opens http://localhost:8765. Leave the Terminal window open while you use it.
 
-Opening `index.html` directly also works, but offline saving and the GPS button need the `start.command` route.
+Opening `index.html` directly also works, but offline saving, GPS and **owner names** need the `start.command` route. `server.py` relays parcel owner lookups to OKMaps, which doesn't allow browsers on other sites to read it directly. On the GitHub Pages version, tapping a parcel links to the official record instead.
 
 ## Put it on your phone
 A phone needs the app served over HTTPS. The simplest free route is GitHub Pages or Netlify Drop (drag this folder onto https://app.netlify.com/drop). Then open the link on your phone and use Share → **Add to Home Screen**.
@@ -21,6 +21,7 @@ A phone needs the app served over HTTPS. The simplest free route is GitHub Pages
 | OLAP walk-in hunting/fishing/stream areas | ODWC OLAP public view | Oklahoma |
 | Rivers, streams, lakes | USGS NHD | Nationwide |
 | Township/range/section lines | BLM PLSS CadNSDI | PLSS states incl. Oklahoma |
+| Property lines + owner names | OKMaps statewide parcels (county tax rolls) | All 77 Oklahoma counties |
 | Base maps | USGS Topo, USGS imagery, Esri imagery, OpenStreetMap | Nationwide |
 
 Tap anywhere for: land name, manager, owner, public access status, county, township/section, nearby named water, and the Oklahoma licenses/permits that apply there.

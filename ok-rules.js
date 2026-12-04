@@ -120,7 +120,7 @@ window.OK_RULES = (function () {
 
     if (!fee && !ctx.wma && !ctx.olap) {
       add("must", "Probably private land. Oklahoma law requires the landowner's permission to hunt, fish or trap here.");
-      add("note", "The free public data doesn't show who owns this parcel. Use the county assessor's map to look up the owner.");
+      add("note", "See the property record below for the owner. Ask them for permission before you go.");
     }
 
     if (ctx.water) {

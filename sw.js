@@ -1,6 +1,6 @@
 /* Service worker: app shell is cached on install; map tiles are cached as you view them
    (and by "Save this area for offline"). Live data queries always go to the network. */
-const SHELL = "pg-shell-v1";
+const SHELL = "pg-shell-v2";
 const TILES = "pg-tiles";
 const SHELL_FILES = [
   "./", "index.html", "styles.css", "app.js", "ok-rules.js", "manifest.webmanifest", "icons/icon.svg", "icons/icon-192.png", "icons/icon-512.png",
@@ -35,6 +35,7 @@ self.addEventListener("fetch", (e) => {
     })());
     return;
   }
+  if (url.pathname.includes("/api/")) return;
   if (url.origin === location.origin || SHELL_FILES.includes(req.url)) {
     // Network first for the app itself so updates show up; cache when offline.
     e.respondWith(fetch(req).then((res) => { if (res.ok) caches.open(SHELL).then((c) => c.put(req, res.clone())); return res; })
