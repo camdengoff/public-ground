@@ -21,6 +21,9 @@ A phone needs the app served over HTTPS. The simplest free route is GitHub Pages
 | OLAP walk-in hunting/fishing/stream areas | ODWC OLAP public view | Oklahoma |
 | Rivers, streams, lakes | USGS NHD | Nationwide |
 | Township/range/section lines | BLM PLSS CadNSDI | PLSS states incl. Oklahoma |
+| Hillshade | USGS 3DEP shaded relief | Nationwide |
+| Contour lines | USGS contours (carto.nationalmap.gov), zoom 11+ | Nationwide |
+| Tree cover density | USFS / NLCD Tree Canopy Cover via GeoPlatform; tap shows % and elevation (USGS EPQS) | Lower 48 |
 | Property lines + owner names | OKMaps statewide parcels (county tax rolls) | All 77 Oklahoma counties |
 | Base maps | USGS Topo, USGS imagery, Esri imagery, OpenStreetMap | Nationwide |
 

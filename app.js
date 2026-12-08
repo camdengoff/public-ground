@@ -27,6 +27,10 @@
     olapPoints: "https://services1.arcgis.com/jRf8jjFwxedITdFe/arcgis/rest/services/OLAP_UpdatedLayers_062626_PublicView/FeatureServer/6",
     usfsRec: "https://apps.fs.usda.gov/arcx/rest/services/EDW/EDW_RecreationOpportunities_01/MapServer/0",
     parcelsWms: "https://ogidev.okmaps.org/geoserver/wms",
+    shade: "https://basemap.nationalmap.gov/arcgis/rest/services/USGSShadedReliefOnly/MapServer/tile/{z}/{y}/{x}",
+    contours: "https://carto.nationalmap.gov/arcgis/rest/services/contours/MapServer",
+    canopy: "https://imagery.geoplatform.gov/iipp/rest/services/Vegetation/USFS_EDW_NLCD_TCC_CONUS/ImageServer",
+    elevation: "https://epqs.nationalmap.gov/v1/json",
     county: "https://tigerweb.geo.census.gov/arcgis/rest/services/TIGERweb/State_County/MapServer/1/query",
   };
 
@@ -68,6 +72,9 @@
 
   map.createPane("land"); map.getPane("land").style.zIndex = 350;
   map.createPane("lines"); map.getPane("lines").style.zIndex = 420;
+  // Shading and canopy are drawn with "multiply" so white areas vanish and the map below shows through.
+  map.createPane("shade"); map.getPane("shade").style.zIndex = 330; map.getPane("shade").style.mixBlendMode = "multiply";
+  map.createPane("canopy"); map.getPane("canopy").style.zIndex = 340; map.getPane("canopy").style.mixBlendMode = "multiply";
 
   const wmaLayer = L.esri.featureLayer({
     url: SRC.wma, pane: "overlayPane", minZoom: 6, simplifyFactor: 0.4, precision: 5,
@@ -214,6 +221,17 @@
     updateLoopUI();
   }, 5 * 60000);
 
+  async function loadElevation(latlng, seq) {
+    let txt = "Not available";
+    try {
+      const r = await getJSON(SRC.elevation, { x: latlng.lng, y: latlng.lat, units: "Feet", wkid: 4326, includeDate: false }, 20000);
+      const v = Number(r?.value);
+      if (isFinite(v) && v > -1000) txt = `${Math.round(v).toLocaleString()} ft`;
+    } catch {}
+    if (seq !== idSeq) return;
+    const el = document.getElementById("elevBox"); if (el) el.textContent = txt;
+  }
+
   async function loadWeather(latlng, seq) {
     const box = $("#wxBox"); if (!box) return;
     const { lat, lng } = latlng;
@@ -253,6 +271,12 @@
     satIR: { name: "Satellite clouds (infrared)", desc: "GOES-East infrared, every 10 to 15 minutes, works at night", on: false, opacity: 0.6, group: "Weather", layer: satIR },
     parcels: { name: "Property lines & owners (Oklahoma)", desc: "County tax parcels for all 77 counties, from OKMaps. Lines show at zoom 13 and closer. Tap a parcel for the owner.", on: true, opacity: 0.8, legend: "parcels",
       layer: L.tileLayer.wms(SRC.parcelsWms, { layers: PARCEL_LAYER, SLD_BODY: PARCEL_SLD, format: "image/png", transparent: true, minZoom: 13, maxZoom: 18, opacity: 0.8, pane: "lines", attribution: "Parcels: county assessors via OKMaps / Property Records Preservation" }) },
+    hillshade: { name: "Hillshade (terrain relief)", desc: "USGS 3DEP shaded relief: ridges, draws and benches stand out on any base map", on: false, opacity: 0.5, group: "Terrain",
+      layer: L.tileLayer(SRC.shade, { pane: "shade", opacity: 0.5, maxNativeZoom: 16, maxZoom: 18, attribution: "USGS 3DEP" }) },
+    contours: { name: "Contour lines", desc: "USGS elevation contours with labels, in feet. Shows at zoom 11 and closer, finer lines as you zoom in.", on: false, opacity: 0.85, group: "Terrain", legend: "contours",
+      layer: L.esri.dynamicMapLayer({ url: SRC.contours, opacity: 0.85, minZoom: 11, pane: "lines", format: "png32", attribution: "USGS contours" }) },
+    canopy: { name: "Tree cover density", desc: "Percent of ground covered by tree canopy, from the USFS / NLCD tree canopy map (2025). Darker green = thicker timber. Tap a spot for its %.", on: false, opacity: 0.65, group: "Terrain", legend: "canopy",
+      layer: L.esri.imageMapLayer({ url: SRC.canopy, renderingRule: { rasterFunction: "NLCDTCC_noBkgrd" }, format: "png", opacity: 0.65, pane: "canopy", attribution: "USFS / MRLC NLCD Tree Canopy Cover" }) },
     plss: { name: "Township & section lines", desc: "BLM PLSS grid, shows at zoom 11 and closer", on: false, opacity: 0.8,
       layer: L.esri.dynamicMapLayer({ url: SRC.plss, layers: [1, 2], opacity: 0.8, minZoom: 11, pane: "lines", attribution: "BLM CadNSDI" }) },
   };
@@ -281,6 +305,8 @@
       if (kind === "ranges") return `<div class="legend"><span><i class="poi range">◎</i>Public range</span><span><i class="poi closed">◎</i>Not public</span></div>`;
       if (kind === "parcels") return `<div class="legend"><span><i style="border:2px solid #9900ff"></i>Parcel line</span><span><i style="background:transparent"></i>Unshaded land = private</span></div>`;
       if (kind === "usfs") return `<div class="legend"><span><i class="poi usfs">●</i>Trailhead / day use</span><span><i class="poi usfs">▲</i>Campground</span></div>`;
+      if (kind === "canopy") return `<div class="legend"><span><i style="background:linear-gradient(90deg,#f4faf3,#9ed08f,#2e7d32,#0b3d12);width:72px"></i>0% → 100% tree cover</span></div>`;
+      if (kind === "contours") return `<div class="legend"><span><i style="border-top:2px solid #a0522d;height:0"></i>Index line (labeled)</span><span><i style="border-top:1px solid #c4865a;height:0"></i>Intermediate</span></div>`;
       if (kind === "wma") return `<div class="legend"><span><i style="border:2px dashed #ad1457"></i>WMA boundary</span></div>`;
       return "";
     };
@@ -290,7 +316,7 @@
           <label class="opt"><input type="radio" name="base" value="${k}" ${k === currentBase ? "checked" : ""}>
             <span><span class="name">${esc(b.name)}</span><br><span class="desc">${esc(b.desc)}</span></span></label>`).join("")}
       </div>
-      ${[["Land, water & access", (o) => !o.group], ["Weather", (o) => o.group === "Weather"]].map(([label, pick]) => `
+      ${[["Land, water & access", (o) => !o.group], ["Terrain & forest", (o) => o.group === "Terrain"], ["Weather", (o) => o.group === "Weather"]].map(([label, pick]) => `
       <div class="group"><div class="label">${label}</div>
         ${Object.entries(overlays).filter(([, o]) => pick(o)).map(([k, o]) => `
           <label class="opt"><input type="checkbox" data-ov="${k}" ${o.on ? "checked" : ""}>
@@ -371,6 +397,10 @@
         f: "json", geometry: `${lng},${lat}`, geometryType: "esriGeometryPoint", sr: 4326, layers: "all:6,12",
         tolerance: 6, mapExtent: `${b.getWest()},${b.getSouth()},${b.getEast()},${b.getNorth()}`, imageDisplay: `${size.x},${size.y},96`, returnGeometry: false,
       }),
+      canopy: getJSON(SRC.canopy + "/identify", {
+        f: "json", geometry: JSON.stringify({ x: lng, y: lat, spatialReference: { wkid: 4326 } }), geometryType: "esriGeometryPoint",
+        returnGeometry: false, returnCatalogItems: false,
+      }),
       plss: map.getZoom() >= 9 ? getJSON(SRC.plss + "/identify", {
         f: "json", geometry: `${lng},${lat}`, geometryType: "esriGeometryPoint", sr: 4326, layers: "all:1,2", tolerance: 0,
         mapExtent: `${b.getWest()},${b.getSouth()},${b.getEast()},${b.getNorth()}`, imageDisplay: `${size.x},${size.y},96`, returnGeometry: false,
@@ -395,6 +425,8 @@
     (res.plss?.results || []).forEach((r) => { const a = r.attributes;
       if (r.layerId === 1) tw = a.TWNSHPLAB || a["Township Label"] || tw;
       if (r.layerId === 2) sec = a["First Division Label"] || a.FRSTDIVLAB || sec; });
+    const canopyPct = /^\d+$/.test(res.canopy?.value ?? "") && +res.canopy.value <= 100 ? +res.canopy.value : null;
+    const coverWord = canopyPct == null ? "" : canopyPct >= 70 ? "Thick timber" : canopyPct >= 40 ? "Open woods" : canopyPct >= 10 ? "Scattered trees" : "Open ground";
     const plssLabels = tw ? ["T" + tw.replace(/\s+/, " R") + (sec ? " Sec " + sec : "")] : [];
 
     // Highlight the most specific boundary
@@ -472,11 +504,16 @@
         <div class="sub small" style="margin-top:6px">From county tax rolls via OKMaps. Owner names can be out of date.</div></div>`
       : parcelLookupFailed ? `<h3>Who owns it?</h3><p class="small">Owner lookup works when the app runs from your Mac's launcher. Here you can <a href="${esc(parcelInfoUrl(lat, lng, "text/html"))}" target="_blank" rel="noopener">open the official parcel record</a>.</p>`
       : !padus.length && !wma && !olap && ownerSearch ? `<h3>Who owns it?</h3><p>Owner names are only available in Oklahoma. Try the <a href="${ownerSearch}" target="_blank" rel="noopener">${esc(countyName)} assessor's map</a>.</p>` : ""}
+      <h3>Terrain &amp; cover</h3><div class="card"><dl class="kv">
+        <dt>Elevation</dt><dd id="elevBox"><span class="spinner"></span></dd>
+        ${canopyPct != null ? `<dt>Tree cover</dt><dd>${canopyPct}% · ${coverWord}</dd>` : ""}
+      </dl><div class="sub small" style="margin-top:6px">USGS 3DEP elevation${canopyPct != null ? " · USFS/NLCD tree canopy (30 m cells)" : ""}</div></div>
       <h3>Weather here</h3><div id="wxBox"><p class="small muted"><span class="spinner"></span> Checking NWS alerts and forecast…</p></div>
       ${failed.filter((f) => f !== "parcel").length ? `<p class="small muted">Some sources didn't answer (${failed.filter((f) => f !== "parcel").map(esc).join(", ")}). Results may be incomplete.</p>` : ""}
     `);
     $("#pinHere").addEventListener("click", () => addWaypoint(latlng, title));
     loadWeather(latlng, seq);
+    loadElevation(latlng, seq);
     $("#copyLL").addEventListener("click", async () => { try { await navigator.clipboard.writeText(fmtLL(latlng)); toast("Coordinates copied"); } catch { toast(fmtLL(latlng)); } });
   }
 
